@@ -9,7 +9,7 @@
 //! participant.
 
 use parking_lot::{Mutex, RwLock};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -82,8 +82,11 @@ pub struct Session {
     pub primary: AtomicBool,
     pub closed: AtomicBool,
 
-    /// Agents we have already announced to this listener, so a join is sent once.
-    announced: Mutex<HashSet<String>>,
+    /// Agents already announced to this listener, with the "primary" flag they were announced with.
+    /// A join is sent once, plus once more if the agent later becomes primary: the spatial viewer
+    /// first joins without "p" and only then with "p":true (llvoicewebrtc.cpp:3217/3235 then :3263-3272),
+    /// and the listener's viewer drops a non-primary join (:3478).
+    announced: Mutex<HashMap<String, bool>>,
 }
 
 impl Session {
@@ -101,7 +104,7 @@ impl Session {
             joined: AtomicBool::new(false),
             primary: AtomicBool::new(false),
             closed: AtomicBool::new(false),
-            announced: Mutex::new(HashSet::new()),
+            announced: Mutex::new(HashMap::new()),
         }
     }
 
@@ -199,9 +202,17 @@ impl Session {
         *self.gains.read().get(speaker).unwrap_or(&1.0)
     }
 
-    /// True the first time this listener is told about `agent`.
-    fn mark_announced(&self, agent: &str) -> bool {
-        self.announced.lock().insert(agent.to_owned())
+    /// True when `agent` must be (re)announced to this listener: never announced yet, or announced
+    /// while not primary and primary now.
+    fn mark_announced(&self, agent: &str, primary: bool) -> bool {
+        let mut a = self.announced.lock();
+        match a.get(agent) {
+            Some(&was_primary) if was_primary || !primary => false,
+            _ => {
+                a.insert(agent.to_owned(), primary);
+                true
+            }
+        }
     }
 
     fn forget_announced(&self, agent: &str) {
@@ -366,13 +377,28 @@ pub fn mix_room(members: &[Arc<Session>]) -> Vec<ListenerOutput> {
 
 /// Build the roster update for one listener, or None when nothing changed.
 fn build_roster(listener: &Arc<Session>, frames: &[(Arc<Session>, Option<Vec<f32>>)]) -> Option<String> {
+    // Il viewer apre il data channel e subito manda il proprio join ("j"): finche' questo ascoltatore
+    // non si e' unito non puo' ricevere nulla (main.rs salta l'invio). Non segnare nessuno come
+    // annunciato prima, o il join andrebbe perso per sempre: niente partecipante nel viewer, niente
+    // pallino, e la sua uscita ("l") verrebbe ignorata (llvoicewebrtc.cpp:3490-3497).
+    if !listener.joined.load(Ordering::Relaxed) {
+        return None;
+    }
+
     let mut entries: Vec<(String, RosterEntry)> = Vec::new();
 
     for (speaker, _) in frames {
+        // Annunciare un partecipante solo dopo il SUO join: prima "primary" e' ancora false e il viewer
+        // nella voce spaziale scarta l'annuncio (llvoicewebrtc.cpp:3478, primary || !isSpatial()).
+        if !speaker.joined.load(Ordering::Relaxed) {
+            continue;
+        }
+
         // Report every participant including the listener: the viewer keys its own
         // participant list off these ids and shows its own dot from them too.
         let level = speaker.level.load(Ordering::Relaxed);
-        let joined = listener.mark_announced(&speaker.agent_id);
+        let primary = speaker.primary.load(Ordering::Relaxed);
+        let joined = listener.mark_announced(&speaker.agent_id, primary);
         let speaking =
             (level as f32 / proto::LEVEL_SCALE_TO_WIRE) > proto::SPEAKING_AUDIO_LEVEL;
 
@@ -387,7 +413,7 @@ fn build_roster(listener: &Arc<Session>, frames: &[(Arc<Session>, Option<Vec<f32
             speaker.agent_id.clone(),
             RosterEntry {
                 joined,
-                primary: speaker.primary.load(Ordering::Relaxed),
+                primary,
                 power: level,
                 speaking,
                 moderator_muted: false,
@@ -418,6 +444,8 @@ mod tests {
             st.listener_pos = pos;
             st.known = true;
         }
+        s.joined.store(true, Ordering::Relaxed);
+        s.primary.store(true, Ordering::Relaxed);
         s
     }
 
@@ -543,6 +571,56 @@ mod tests {
         let out = mix_room(&[a.clone(), b.clone()]);
         let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap();
         assert!(!r.contains(r#""j""#), "join must not repeat: {r}");
+    }
+
+    #[test]
+    fn join_is_not_lost_while_the_listener_cannot_receive_it() {
+        let a = session("a", "agent-a", [0.0, 0.0, 0.0]);
+        let b = session("b", "agent-b", [1.0, 0.0, 0.0]);
+        a.joined.store(false, Ordering::Relaxed); // data channel di a non ancora aperto
+        let out = mix_room(&[a.clone(), b.clone()]);
+        assert!(out.iter().find(|o| o.session.id == "a").unwrap().roster.is_none());
+
+        a.joined.store(true, Ordering::Relaxed);
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap();
+        assert!(r.contains("agent-b") && r.contains(r#""j""#), "the join arrives once a can receive it: {r}");
+    }
+
+    #[test]
+    fn a_speaker_is_announced_only_after_its_own_join() {
+        let a = session("a", "agent-a", [0.0, 0.0, 0.0]);
+        let b = session("b", "agent-b", [1.0, 0.0, 0.0]);
+        b.joined.store(false, Ordering::Relaxed);
+        b.primary.store(false, Ordering::Relaxed);
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap_or_default();
+        assert!(!r.contains("agent-b"), "b must not be announced with primary=false: {r}");
+
+        b.joined.store(true, Ordering::Relaxed);
+        b.primary.store(true, Ordering::Relaxed);
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap();
+        assert!(r.contains("agent-b") && r.contains(r#""j":{"p":true}"#), "{r}");
+    }
+
+    #[test]
+    fn a_speaker_that_becomes_primary_is_announced_again() {
+        let a = session("a", "agent-a", [0.0, 0.0, 0.0]);
+        let b = session("b", "agent-b", [1.0, 0.0, 0.0]);
+        b.primary.store(false, Ordering::Relaxed); // primo join del viewer: {"j":{}}
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap();
+        assert!(r.contains(r#""agent-b":{"j":{"p":false}"#), "{r}");
+
+        b.primary.store(true, Ordering::Relaxed); // secondo join: {"j":{"p":true}}
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap_or_default();
+        assert!(r.contains(r#""agent-b":{"j":{"p":true}"#), "b must be re-announced as primary: {r}");
+
+        let out = mix_room(&[a.clone(), b.clone()]);
+        let r = out.iter().find(|o| o.session.id == "a").unwrap().roster.clone().unwrap_or_default();
+        assert!(!r.contains(r#""j""#), "and then not again: {r}");
     }
 
     #[test]

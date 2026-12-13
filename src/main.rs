@@ -555,7 +555,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return;
                 }
             };
-            let svc = service_fn(move |req| handle(app.clone(), req));
+            // http1_keep_alive(false) chiude la connessione dopo la risposta ma, in HTTP/1.1, hyper 0.14 NON
+            // lo dice al client (proto/h1/conn.rs fix_keep_alive aggiunge solo "keep-alive", mai "close").
+            // Il client .NET della regione rimette quindi il socket nel pool e la richiesta successiva puo'
+            // finire su una connessione gia' chiusa: "The response ended prematurely" -> [499].
+            // Con Connection: close il client non la riusa.
+            let svc = service_fn(move |req| {
+                let app = app.clone();
+                async move {
+                    let mut resp = handle(app, req).await?;
+                    resp.headers_mut().insert(
+                        hyper::header::CONNECTION,
+                        hyper::header::HeaderValue::from_static("close"),
+                    );
+                    Ok::<_, hyper::Error>(resp)
+                }
+            });
             // No keep-alive. A pooled connection that hyper closes as idle while
             // the region is writing its next request onto it surfaces there as
             // "The response ended prematurely" and, in the connector, as a [499]
