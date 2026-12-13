@@ -18,7 +18,7 @@
 ## Install
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+curl -fsSLO https://raw.githubusercontent.com/LicuM/SynthVoice/main/setup.sh
 less setup.sh
 sudo bash setup.sh
 ```
@@ -27,8 +27,8 @@ Or by hand:
 
 ```bash
 # 1. binary
-curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl
-curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl.sha256
+curl -fsSLO https://github.com/LicuM/SynthVoice/releases/latest/download/synthvoice-x86_64-linux-musl
+curl -fsSLO https://github.com/LicuM/SynthVoice/releases/latest/download/synthvoice-x86_64-linux-musl.sha256
 sha256sum -c synthvoice-x86_64-linux-musl.sha256
 sudo install -m0755 synthvoice-x86_64-linux-musl /usr/local/bin/synthvoice
 

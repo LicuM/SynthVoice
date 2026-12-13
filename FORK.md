@@ -85,16 +85,19 @@ so voice does not carry across the seam between nodes.
   computation, `SPEAKING_AUDIO_LEVEL = 0.30`, `mLevel = p / 128.0`, and the
   `sp`/`sh`/`lp`/`lh` payload all match what the viewer actually does.
 
-## Placeholders you must fill in
+## Repository location
 
-The rename could not invent a repository for the fork. Two places carry
-`YOUR-ORG/synthvoice` and need the real location before the installer works:
+The rename left `YOUR-ORG/synthvoice` placeholders for the fork's repository. They now
+point at [LicuM/SynthVoice](https://github.com/LicuM/SynthVoice):
 
 - `Cargo.toml` → `repository`
 - `setup.sh` → `REPO=`, which drives the release download URLs
-- `docs/SERVER.md` → the install commands
+- `docs/SERVER.md` and `README.md` → the install commands
+- `contrib/synthvoice.service` → `Documentation=`
 
-Until then, build from source rather than using `setup.sh`.
+`setup.sh` downloads from the repository's GitHub Releases, which exist only once a
+version tag has been pushed (`.github/workflows/release.yml`); until then, build from
+source.
 
 ## Status
 

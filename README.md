@@ -86,7 +86,7 @@ positional audio.
 ### 1. Install the voice server
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+curl -fsSLO https://raw.githubusercontent.com/LicuM/SynthVoice/main/setup.sh
 less setup.sh          # it runs as root; read it first
 sudo bash setup.sh
 ```

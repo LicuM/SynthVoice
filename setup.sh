@@ -2,11 +2,11 @@
 #
 # synthvoice installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/LicuM/SynthVoice/main/setup.sh | sudo bash
 #
 # or, to see what it will do first (recommended):
 #
-#   curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+#   curl -fsSLO https://raw.githubusercontent.com/LicuM/SynthVoice/main/setup.sh
 #   less setup.sh && sudo bash setup.sh
 #
 # What it does:
@@ -25,7 +25,7 @@
 
 set -euo pipefail
 
-REPO="YOUR-ORG/synthvoice"
+REPO="LicuM/SynthVoice"
 PREFIX="${PREFIX:-/usr/local/bin}"
 CONFDIR="/etc/synthvoice"
 TLSDIR="$CONFDIR/tls"
