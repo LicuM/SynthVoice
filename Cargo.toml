@@ -1,6 +1,6 @@
 [package]
 name = "synthvoice"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.75"
 description = "Spatial WebRTC voice service for OpenSimulator, speaking Linden Lab's voice protocol"

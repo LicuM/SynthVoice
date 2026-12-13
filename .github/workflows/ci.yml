@@ -9,6 +9,10 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # libopus (vendored by audiopus_sys) declares cmake_minimum_required(3.1); CMake 4 refuses
+      # anything below 3.5 unless told to. Harmless on CMake 3.x.
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
