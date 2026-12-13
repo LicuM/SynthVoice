@@ -1,12 +1,12 @@
 [package]
-name = "wolfvoice"
+name = "synthvoice"
 version = "0.1.1"
 edition = "2021"
 rust-version = "1.75"
 description = "Spatial WebRTC voice service for OpenSimulator, speaking Linden Lab's voice protocol"
 authors = ["Wolf Software Systems Ltd <paul@wolf.uk.com>"]
 license = "Apache-2.0"
-repository = "https://github.com/wolfsoftwaresystemsltd/wolfvoice"
+repository = "https://github.com/YOUR-ORG/synthvoice"
 readme = "README.md"
 keywords = ["opensimulator", "webrtc", "voice", "opensim", "spatial-audio"]
 categories = ["multimedia::audio", "network-programming"]

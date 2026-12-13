@@ -1,4 +1,4 @@
-//! End-to-end test: two synthetic viewers against a running wolfvoice.
+//! End-to-end test: two synthetic viewers against a running synthvoice.
 //!
 //! This exists because the service would otherwise ship having never answered a
 //! real SDP offer. It exercises the whole path a viewer takes:
@@ -14,7 +14,7 @@
 //!   6. have client A emit a tone and confirm client B receives non-silent RTP,
 //!      which proves the per-listener mixer is actually mixing.
 //!
-//! Run ON the wolfvoice host (the JSON-RPC port is firewalled to the region hosts,
+//! Run ON the synthvoice host (the JSON-RPC port is firewalled to the region hosts,
 //! but `iif lo accept` permits loopback):
 //!     cargo run --example two_clients -- https://127.0.0.1:9443
 //!
@@ -371,7 +371,7 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "https://127.0.0.1:9443".to_string());
-    let scene = std::env::var("WOLFVOICE_TEST_REGION")
+    let scene = std::env::var("SYNTHVOICE_TEST_REGION")
         .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000001".to_string());
     let scene = scene.as_str();
     let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);

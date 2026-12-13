@@ -1,3 +1,13 @@
+synthvoice
+Copyright 2026 Wolf Software Systems Ltd (as wolfvoice)
+
+synthvoice is a fork of wolfvoice, https://github.com/wolfsoftwaresystemsltd/wolfvoice.
+Apache-2.0 section 4(d) requires this NOTICE to be carried forward in derivative works,
+so the original text follows unaltered. The fork adds no new copyright holder: the
+changes it carries (see FORK.md) are contributed under the same licence.
+
+--- original wolfvoice NOTICE, unchanged ---
+
 wolfvoice
 Copyright 2026 Wolf Software Systems Ltd
 

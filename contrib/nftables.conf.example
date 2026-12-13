@@ -1,6 +1,6 @@
 #!/usr/sbin/nft -f
 #
-# Example firewall for a wolfvoice host. Adapt the addresses, then:
+# Example firewall for a synthvoice host. Adapt the addresses, then:
 #     cp this /etc/nftables.conf && nft -f /etc/nftables.conf
 #     systemctl enable --now nftables
 #

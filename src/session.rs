@@ -355,9 +355,9 @@ pub async fn establish(
     let out_ssrc: u32 = rand_u32();
     let out_track = Arc::new(
         TrackLocalStaticSample::new(MediaStreamTrack::new(
-            format!("wolfvoice-{}", session.id),
-            format!("wolfvoice-mix-{}", session.id),
-            "wolfvoice-mix".to_owned(),
+            format!("synthvoice-{}", session.id),
+            format!("synthvoice-mix-{}", session.id),
+            "synthvoice-mix".to_owned(),
             RtpCodecKind::Audio,
             vec![RTCRtpEncodingParameters {
                 rtp_coding_parameters: RTCRtpCodingParameters {
@@ -453,7 +453,7 @@ pub async fn establish(
 
     let out_pt = negotiated_opus_pt(&local.sdp).unwrap_or(OPUS_PT_PREFERRED);
 
-    let encoder = opus::Encoder::new(
+    let mut encoder = opus::Encoder::new(
         SAMPLE_RATE,
         opus::Channels::Stereo,
         // Voip rather than Audio: this is speech, and Voip biases the encoder
@@ -461,6 +461,35 @@ pub async fn establish(
         opus::Application::Voip,
     )
     .map_err(|e| format!("opus encoder: {e}"))?;
+
+    // Discontinuous transmission. A listener with nobody in range - which in a
+    // spread-out region is most of them, since anything past MAX_DISTANCE is
+    // dropped from the mix entirely - otherwise costs a full 960-sample encode
+    // of pure silence every 20 ms, and the per-listener encode is what dominates
+    // this service's CPU. With DTX the encoder emits a few-byte comfort-noise
+    // frame for those ticks instead.
+    //
+    // Note this is why mix_room only marks such a tick `silent` and still hands
+    // back a (zeroed) buffer rather than letting the caller skip send_mix: an RTP
+    // stream that simply stops reads as a dead source to the receiver.
+    encoder
+        .set_dtx(true)
+        .map_err(|e| format!("opus set_dtx: {e}"))?;
+
+    // Inband FEC: the decoder reconstructs a lost packet from redundancy carried
+    // in the next one. Speech over UDP with no TURN fallback is exactly its case.
+    encoder
+        .set_inband_fec(true)
+        .map_err(|e| format!("opus set_inband_fec: {e}"))?;
+
+    // set_inband_fec alone is a no-op: libopus decides how much redundancy to add
+    // from the EXPECTED packet loss, which defaults to 0 - i.e. none, so no FEC is
+    // ever emitted. This is the knob that actually turns it on. 10% is a deliberate
+    // compromise: enough redundancy to survive typical residential loss, low enough
+    // not to spend most of the bitrate on it.
+    encoder
+        .set_packet_loss_perc(10)
+        .map_err(|e| format!("opus set_packet_loss_perc: {e}"))?;
 
     Ok(Endpoint {
         session,

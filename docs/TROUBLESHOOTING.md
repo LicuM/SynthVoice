@@ -32,16 +32,16 @@ login-time effect — it is that panel specifically.
 
 ## Sessions are created but never reach "Connected"
 
-`journalctl -u wolfvoice` shows `session wv-… port 400xx` but never
+`journalctl -u synthvoice` shows `session wv-… port 400xx` but never
 `connection state Connected`.
 
 **First check your own answer.** If the log shows
 `answer SDP carries NO ICE candidates`, that is fatal and the fix is configuration:
-`WOLFVOICE_PUBLIC_IP` must be set to a genuinely reachable public address, and the
+`SYNTHVOICE_PUBLIC_IP` must be set to a genuinely reachable public address, and the
 media port range must be bindable.
 
 **Then check UDP reachability.** The viewer must be able to reach
-`WOLFVOICE_PUBLIC_IP` on the media range. Confirm the firewall opens
+`SYNTHVOICE_PUBLIC_IP` on the media range. Confirm the firewall opens
 `udp dport 40000-40999` to the world, and that any upstream NAT forwards it.
 
 **If it is one particular user**, it may simply be their network. There is no TURN
@@ -97,7 +97,7 @@ and the answer arrives moments later.
 ## Departed users stay in the voice panel
 
 The server must send `{"<uuid>":{"l":true}}` when a session ends. Nothing else
-expires a participant. wolfvoice sends it on session teardown, but only when that
+expires a participant. synthvoice sends it on session teardown, but only when that
 agent has no *other* session left in the room — an agent legitimately holds one
 session per audible region, and losing a neighbour connection does not mean they left.
 
@@ -123,13 +123,13 @@ loss between the viewer and the media ports.
 ## Certificate expired even though certbot ran
 
 The renewal succeeded but the **deploy hook** did not run or failed, so
-`/etc/wolfvoice/tls` still holds the old files. `certbot renew --dry-run` does *not*
+`/etc/synthvoice/tls` still holds the old files. `certbot renew --dry-run` does *not*
 exercise deploy hooks by default, which is exactly why this goes unnoticed:
 
 ```bash
-sudo touch -d 2020-01-01 /etc/wolfvoice/tls/fullchain.pem
+sudo touch -d 2020-01-01 /etc/synthvoice/tls/fullchain.pem
 sudo certbot renew --dry-run --no-random-sleep-on-renew --run-deploy-hooks
-ls -l /etc/wolfvoice/tls/     # the timestamps MUST have changed
+ls -l /etc/synthvoice/tls/     # the timestamps MUST have changed
 ```
 
 ## certbot appears to hang
@@ -140,7 +140,7 @@ timer itself uses.
 
 ## Region will not start after adding the config
 
-A malformed ini stops OpenSim booting. Remove `bin/config/wolfvoice.ini`, confirm the
+A malformed ini stops OpenSim booting. Remove `bin/config/synthvoice.ini`, confirm the
 region starts, then re-add it — and always validate on **one** region before rolling
 out to a fleet.
 

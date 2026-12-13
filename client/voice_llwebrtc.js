@@ -6,7 +6,7 @@
  * interoperate with Firestorm: Firestorm does not join a mesh, it opens ONE peer
  * connection to a server and expects that server to do the mixing. So we now speak
  * the same contract, through the same region capability, to the same service
- * (wolfvoice). Both viewers therefore land in the same room with the same
+ * (synthvoice). Both viewers therefore land in the same room with the same
  * spatialisation.
  *
  * Consequences of the server doing the work — all deliberate:
@@ -174,7 +174,7 @@ class VoiceLLWebRTC {
     }
 
     async _negotiate() {
-        // No ICE servers. The viewer side needs none: wolfvoice answers from a
+        // No ICE servers. The viewer side needs none: synthvoice answers from a
         // directly-attached public address, so its host candidate is routable and
         // our own peer-reflexive address is learned from the connectivity check.
         // (Firestorm cannot use STUN here either — llvoicewebrtc.cpp:2883 hardcodes

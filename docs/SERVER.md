@@ -1,4 +1,4 @@
-# Running the wolfvoice server
+# Running the synthvoice server
 
 ## Requirements
 
@@ -18,7 +18,7 @@
 ## Install
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh
+curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
 less setup.sh
 sudo bash setup.sh
 ```
@@ -27,19 +27,19 @@ Or by hand:
 
 ```bash
 # 1. binary
-curl -fsSLO https://github.com/wolfsoftwaresystemsltd/wolfvoice/releases/latest/download/wolfvoice-x86_64-linux-musl
-curl -fsSLO https://github.com/wolfsoftwaresystemsltd/wolfvoice/releases/latest/download/wolfvoice-x86_64-linux-musl.sha256
-sha256sum -c wolfvoice-x86_64-linux-musl.sha256
-sudo install -m0755 wolfvoice-x86_64-linux-musl /usr/local/bin/wolfvoice
+curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl
+curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl.sha256
+sha256sum -c synthvoice-x86_64-linux-musl.sha256
+sudo install -m0755 synthvoice-x86_64-linux-musl /usr/local/bin/synthvoice
 
 # 2. unprivileged user
-sudo useradd --system --home-dir /var/lib/wolfvoice --create-home \
-             --shell /usr/sbin/nologin wolfvoice
+sudo useradd --system --home-dir /var/lib/synthvoice --create-home \
+             --shell /usr/sbin/nologin synthvoice
 
 # 3. TLS (see below), then the unit
-sudo cp contrib/wolfvoice.service /etc/systemd/system/
-sudo sed -i 's/203.0.113.10/YOUR.PUBLIC.IP/' /etc/systemd/system/wolfvoice.service
-sudo systemctl daemon-reload && sudo systemctl enable --now wolfvoice
+sudo cp contrib/synthvoice.service /etc/systemd/system/
+sudo sed -i 's/203.0.113.10/YOUR.PUBLIC.IP/' /etc/systemd/system/synthvoice.service
+sudo systemctl daemon-reload && sudo systemctl enable --now synthvoice
 ```
 
 ## Configuration
@@ -48,25 +48,25 @@ Everything is environment variables; there is no config file.
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `WOLFVOICE_PUBLIC_IP` | **yes** | Public address to advertise in ICE candidates. The service refuses to start without it rather than guess. |
+| `SYNTHVOICE_PUBLIC_IP` | **yes** | Public address to advertise in ICE candidates. The service refuses to start without it rather than guess. |
 | `RUST_LOG` | no | `info` (default), or `debug` for per-session detail. |
 
 Ports and paths are compile-time constants at the top of `src/main.rs`:
 `RPC_BIND` (0.0.0.0:9443), `MEDIA_PORT_LO`/`HI` (40000–40999), and the TLS paths
-under `/etc/wolfvoice/tls/`. If you change the media range, change your firewall to
+under `/etc/synthvoice/tls/`. If you change the media range, change your firewall to
 match — they must agree.
 
 ## TLS
 
-The service reads `/etc/wolfvoice/tls/fullchain.pem` and `privkey.pem`, owned by the
-`wolfvoice` user (key mode 0640). It does **not** read `/etc/letsencrypt` directly,
+The service reads `/etc/synthvoice/tls/fullchain.pem` and `privkey.pem`, owned by the
+`synthvoice` user (key mode 0640). It does **not** read `/etc/letsencrypt` directly,
 which is root-only.
 
 `setup.sh` installs three certbot hooks from `contrib/`:
 
 - **pre**: adds port 80 to an nftables set, opening the ACME window
 - **post**: removes it again — so 80 is shut except for the seconds a renewal needs
-- **deploy**: republishes the renewed cert into `/etc/wolfvoice/tls` and reloads the
+- **deploy**: republishes the renewed cert into `/etc/synthvoice/tls` and reloads the
   service
 
 Verify the whole renewal path, hooks included:
@@ -77,7 +77,7 @@ sudo certbot renew --dry-run --no-random-sleep-on-renew --run-deploy-hooks
 
 Two things worth knowing. `--dry-run` alone does **not** run deploy hooks, so a
 broken deploy hook is invisible until the real renewal 60 days later — pass
-`--run-deploy-hooks` and confirm the files in `/etc/wolfvoice/tls` actually change
+`--run-deploy-hooks` and confirm the files in `/etc/synthvoice/tls` actually change
 (back-date them with `touch -d 2020-01-01` first if you want to be certain). And
 `certbot renew` in non-interactive mode sleeps a random delay of up to 12 minutes
 before doing anything, which looks exactly like a hang; `--no-random-sleep-on-renew`
@@ -116,12 +116,12 @@ systemctl stop nft-rollback.timer
 ## Operating
 
 ```bash
-systemctl status wolfvoice
-journalctl -u wolfvoice -f
+systemctl status synthvoice
+journalctl -u synthvoice -f
 
 # health, from a permitted region host or over loopback
 curl -k https://127.0.0.1:9443/
-# {"rooms":1,"service":"wolfvoice","sessions":3}
+# {"rooms":1,"service":"synthvoice","sessions":3}
 ```
 
 Useful log lines:
@@ -132,7 +132,7 @@ Useful log lines:
 - `data channel SLData` — the channel opened; this is the point at which a viewer
   considers voice usable
 - `answer SDP carries NO ICE candidates` — **fatal misconfiguration**; check
-  `WOLFVOICE_PUBLIC_IP` and that the media range is bindable
+  `SYNTHVOICE_PUBLIC_IP` and that the media range is bindable
 
 ## Capacity
 
@@ -173,12 +173,49 @@ Sessions are per viewer *per audible region*: a viewer near a region corner can 
 up to four at once, because Firestorm probes eight compass directions at twice its
 50 m audio range and opens a connection for each WebRTC-enabled region it finds.
 
+## Running more than one instance
+
+A single synthvoice is a single point of failure: if it stops, voice stops everywhere
+it is configured. `Restart=always` covers a crash, not a host failure. There is no
+clustering — but there does not need to be, because **rooms are already independent**.
+
+`RoomKey` is either `Spatial { region, parcel }` or `MultiAgent { channel }`
+(`src/room.rs`), a room's 20 ms tick is its own task, and nothing is shared between
+rooms. The viewer's side matches: it opens **one connection per audible region** and
+ignores joins announced by non-primary servers, so a region's voice never depends on
+another region's server.
+
+So instances are partitioned by pointing regions at different servers. Nothing to
+configure here — it is one line per region on the OpenSim side, in that region's
+`bin/config/os-webrtc-janus.ini`:
+
+```ini
+# regions on voice node A
+WebRtcVoiceServerURI = https://voice-a.example.org:9443
+
+# regions on voice node B
+WebRtcVoiceServerURI = https://voice-b.example.org:9443
+```
+
+Losing a node then costs voice only on the regions assigned to it.
+
+**The one thing that does not split.** Neighbouring regions on different nodes each
+work correctly — the viewer holds separate sessions — but they do not share a room,
+so a viewer standing at the border hears only the region whose node it is connected
+to for that stream. Voice does not carry across the seam between nodes the way it
+does between regions on the same node.
+
+Group up accordingly: keep regions that people move between, or stand at the borders
+of, on the same node, and split along boundaries nobody talks across. An isolated
+sim, or a cluster of estates that never touch, is a clean cut. A four-corner
+continent is not.
+
 ## Upgrading
 
 ```bash
-sudo systemctl stop wolfvoice
-sudo install -m0755 wolfvoice-new /usr/local/bin/wolfvoice
-sudo systemctl start wolfvoice
+sudo systemctl stop synthvoice
+sudo install -m0755 synthvoice-new /usr/local/bin/synthvoice
+sudo systemctl start synthvoice
 ```
 
 Sessions do not survive a restart, but viewers re-provision automatically within a

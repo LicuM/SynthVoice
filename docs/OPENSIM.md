@@ -1,15 +1,15 @@
 # Configuring OpenSimulator
 
-Three things must be true before a viewer will use wolfvoice. Miss any one and the
+Three things must be true before a viewer will use synthvoice. Miss any one and the
 symptom is silence with nothing obvious in the logs.
 
 1. Your OpenSim has the **os-webrtc-janus addon** compiled in.
-2. The region is **configured** to send voice to wolfvoice.
+2. The region is **configured** to send voice to synthvoice.
 3. Voice is **allowed on the estate and on the parcel**.
 
 ## 1. The addon
 
-wolfvoice does not talk to OpenSim directly. It relies on
+synthvoice does not talk to OpenSim directly. It relies on
 [os-webrtc-janus](https://github.com/wolfsoftwaresystemsltd/os-webrtc-janus) for the region-side
 half: registering the `ProvisionVoiceAccountRequest`, `VoiceSignalingRequest` and
 `ParcelVoiceInfoRequest` capabilities, advertising `VoiceServerType = webrtc` to the
@@ -17,13 +17,13 @@ viewer, and forwarding those capability calls onward as JSON-RPC.
 
 The addon ships two voice backends. `WebRtcJanusService` drives a Janus gateway;
 `WebRtcVoiceServiceConnector` is a plain JSON-RPC 2.0 client that will post to any
-URL. wolfvoice plugs into the second, so you do not need to run a **Janus gateway
+URL. synthvoice plugs into the second, so you do not need to run a **Janus gateway
 server** — but you very much do need this addon.
 
 The reason for choosing the connector rather than Janus is that Janus's AudioBridge
 plugin is a conference mixer: one mix per room, and no WebRTC data channel. The parts
 of Linden Lab's protocol that ride the data channel (position, per-user gain, mute,
-the speaker roster) therefore have nowhere to travel. wolfvoice terminates that
+the speaker roster) therefore have nowhere to travel. synthvoice terminates that
 channel and mixes per listener instead.
 
 **First check whether your OpenSim already ships it.** Since 26 Feb 2026 the addon is
@@ -73,7 +73,7 @@ Output goes to `build/Release/<AssemblyName>/`, **not** `bin/` — copy
 into the `bin/` your regions run from, then restart the region.
 
 All three DLLs are needed. `WebRtcJanusService.dll` is also built, and is simply
-unused when you point the connector at wolfvoice. (A binary-only distribution with no
+unused when you point the connector at synthvoice. (A binary-only distribution with no
 source tree cannot build the addon — build in a source tree of the exact same OpenSim
 version and copy the DLLs in.)
 
@@ -86,7 +86,7 @@ tr -d '\000' < bin/WebRtcVoice.dll | grep -c provision_voice_account_request
 
 ## 2. Region configuration
 
-Copy `contrib/wolfvoice.ini` to `<region>/bin/config/wolfvoice.ini` and set your
+Copy `contrib/synthvoice.ini` to `<region>/bin/config/synthvoice.ini` and set your
 server URL:
 
 ```ini
@@ -247,7 +247,7 @@ from activation:
 # 1. place everywhere (no impact)
 for d in /path/to/regions/*/bin; do
     install -d "$d/config"
-    install -m0644 wolfvoice.ini "$d/config/wolfvoice.ini"
+    install -m0644 synthvoice.ini "$d/config/synthvoice.ini"
 done
 
 # 2. activate on your normal restart cycle, or stagger deliberately
@@ -267,11 +267,11 @@ grep -c VivoxVoice OpenSim.log     # should be 0 for this boot
 ```
 
 **New regions.** Whatever provisions your regions needs to place this file too.
-If region directories are created from a template, put `bin/config/wolfvoice.ini` in
+If region directories are created from a template, put `bin/config/synthvoice.ini` in
 the template; if a script builds them, have it copy the file from one canonical
 location so voice config is edited in a single place.
 
 ## Rollback
 
-Delete `bin/config/wolfvoice.ini` (or set `Enabled = false`), re-enable
+Delete `bin/config/synthvoice.ini` (or set `Enabled = false`), re-enable
 `[VivoxVoice]` if you want it back, and restart the region.

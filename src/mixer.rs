@@ -124,20 +124,43 @@ pub fn pan_weights(speaker_world: [f64; 3], listener_pos: [f64; 3], listener_rot
     (angle.cos() as f32, angle.sin() as f32)
 }
 
+/// Normalised RMS that maps exactly onto the viewer's speaking threshold.
+///
+/// -40 dBFS: quiet-but-clear speech. Above it the indicator lights, below it room
+/// tone and breath do not. This is the one value here NOT derivable from the
+/// viewer: its own curve is fed by `microphoneEnergy`, a windowed RMS on libwebrtc's
+/// internal sample scale (llwebrtc.cpp:269) which is not the normalised [-1,1] our
+/// mixed frames use, so the two cannot be equated by reading the source alone.
+/// Calibrate against real speech if the indicator proves too eager or too deaf.
+pub const REF_RMS: f32 = 0.01;
+
 /// RMS level of a mono frame, mapped to the viewer's 0-128 `p` scale.
 ///
-/// Source: llvoicewebrtc.cpp:3227 — the viewer computes mLevel = p / 128.0, and
-/// llvoicewebrtc.cpp:1938 treats mLevel > SPEAKING_AUDIO_LEVEL (0.30) as speaking.
+/// The viewer computes `mLevel = p / 128.0` and treats `mLevel > SPEAKING_AUDIO_LEVEL`
+/// (0.30) as speaking. For its OWN microphone it derives that level from
+/// llwebrtc.cpp's `-20 * log10(microphoneEnergy)` passed through
+/// `LEVEL_START_POINT - LEVEL_SCALE * x` (0.18 - 0.005x), which reduces to
+///
+///     level = 0.18 + 0.1 * log10(energy)
+///
+/// i.e. LOGARITHMIC in amplitude. This function used to map its own RMS LINEARLY
+/// (`rms * 4.0`), and no scale factor can reconcile a linear map with a log one:
+/// they agree at a single point and diverge either side, so a remote speaker's
+/// indicator lit at a different loudness than the listener's own. Same log law here,
+/// anchored so REF_RMS lands on the threshold rather than on the viewer's 0.18
+/// intercept, which belongs to a different input scale.
 pub fn level_to_wire(frame: &[f32]) -> u8 {
     if frame.is_empty() {
         return 0;
     }
     let sum: f32 = frame.iter().map(|s| s * s).sum();
     let rms = (sum / frame.len() as f32).sqrt();
-    // RMS of full-scale speech sits well below 1.0; scale so normal speech lands
-    // above the 0.30 speaking threshold without clipping the top of the range.
-    let scaled = (rms * 4.0).min(1.0);
-    (scaled * crate::proto::LEVEL_SCALE_TO_WIRE).min(127.0) as u8
+    if rms <= 0.0 {
+        return 0;
+    }
+    let level = crate::proto::SPEAKING_AUDIO_LEVEL + 0.1 * (rms / REF_RMS).log10();
+    let clamped = level.clamp(0.0, 1.0);
+    (clamped * crate::proto::LEVEL_SCALE_TO_WIRE).min(127.0) as u8
 }
 
 /// One speaker's contribution as seen by one listener.
@@ -257,6 +280,48 @@ mod tests {
         assert!(
             (loud as f32 / crate::proto::LEVEL_SCALE_TO_WIRE) > crate::proto::SPEAKING_AUDIO_LEVEL,
             "loud frame level {loud} should read as speaking"
+        );
+    }
+
+    #[test]
+    fn reference_rms_lands_exactly_on_the_speaking_threshold() {
+        let wire = level_to_wire(&[REF_RMS; FRAME_SAMPLES]);
+        let level = wire as f32 / crate::proto::LEVEL_SCALE_TO_WIRE;
+        assert!(
+            (level - crate::proto::SPEAKING_AUDIO_LEVEL).abs() < 0.01,
+            "REF_RMS should sit on the threshold, got {level}"
+        );
+    }
+
+    #[test]
+    fn level_is_logarithmic_not_linear() {
+        // The viewer's own curve is level = 0.18 + 0.1*log10(energy): each factor of
+        // ten in amplitude is a FIXED +0.1 step, not a proportional one. Pin that
+        // shape - a linear map would give steps growing with amplitude.
+        let l1 = level_to_wire(&[REF_RMS; FRAME_SAMPLES]) as f32;
+        let l10 = level_to_wire(&[REF_RMS * 10.0; FRAME_SAMPLES]) as f32;
+        let l100 = level_to_wire(&[REF_RMS * 100.0; FRAME_SAMPLES]) as f32;
+
+        let step_low = l10 - l1;
+        let step_high = l100 - l10;
+        assert!(
+            (step_low - step_high).abs() < 2.0,
+            "each decade must be the same step: {step_low} vs {step_high}"
+        );
+        // And that step is 0.1 on the viewer's 0..1 scale, i.e. ~12.8 wire units.
+        assert!(
+            (step_low - 0.1 * crate::proto::LEVEL_SCALE_TO_WIRE).abs() < 2.0,
+            "a decade should be ~12.8 wire units, got {step_low}"
+        );
+    }
+
+    #[test]
+    fn quiet_room_tone_does_not_read_as_speaking() {
+        // A decade below the reference is 0.30 - 0.1 = 0.20, under the threshold.
+        let quiet = level_to_wire(&[REF_RMS / 10.0; FRAME_SAMPLES]);
+        assert!(
+            (quiet as f32 / crate::proto::LEVEL_SCALE_TO_WIRE) < crate::proto::SPEAKING_AUDIO_LEVEL,
+            "room tone should not light the indicator, got {quiet}"
         );
     }
 }

@@ -269,6 +269,22 @@ pub struct ListenerOutput {
     pub session: Arc<Session>,
     pub stereo: Vec<f32>,
     pub roster: Option<String>,
+    /// True when no speaker contributed to this listener's mix this tick: nobody
+    /// within MAX_DISTANCE, everyone muted or gained to zero, or the listener is
+    /// alone in the room. The buffer is then all zeroes and the summing loop is
+    /// skipped.
+    ///
+    /// The frame is still SENT: a stream that stops looks like a dead source to
+    /// the receiver. The encoder's DTX (see session.rs) is what makes those ticks
+    /// cheap, turning them into a few-byte comfort-noise frame.
+    ///
+    /// Nothing in the binary reads this yet — the saving comes from skipping the
+    /// summing loop and from DTX, neither of which needs the caller's cooperation.
+    /// It is kept as part of the tick's result because it is the natural place to
+    /// hang a "how many listeners heard nothing" metric, and because a caller that
+    /// wanted to treat silent ticks differently should not have to recompute it.
+    #[allow(dead_code)]
+    pub silent: bool,
 }
 
 /// Compute one 20 ms tick for a whole room.
@@ -331,13 +347,17 @@ pub fn mix_room(members: &[Arc<Session>]) -> Vec<ListenerOutput> {
             contributions.push(mixer::Contribution { frame, gain, pan });
         }
 
+        let silent = contributions.is_empty();
         let mut stereo = vec![0.0f32; FRAME_SAMPLES * 2];
-        mixer::mix_stereo(&contributions, &mut stereo);
+        if !silent {
+            mixer::mix_stereo(&contributions, &mut stereo);
+        }
 
         out.push(ListenerOutput {
             session: listener.clone(),
             stereo,
             roster: build_roster(listener, &frames),
+            silent,
         });
     }
 

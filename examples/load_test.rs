@@ -5,7 +5,7 @@
 //! reason about from first principles, so measure it instead of guessing before
 //! deciding how many regions to switch on.
 //!
-//! Run ON the wolfvoice host:
+//! Run ON the synthvoice host:
 //!     cargo run --release --example load_test -- https://127.0.0.1:9443 30 10
 //!         (endpoint, total clients, speakers)
 //!
@@ -198,7 +198,7 @@ async fn build(i: usize, endpoint: &str, scene: &str, rt: Arc<dyn Runtime>) -> a
 
 /// Service CPU time (user+sys) in seconds, read from /proc.
 fn service_cpu_secs() -> Option<f64> {
-    let out = std::process::Command::new("pgrep").args(["-x", "wolfvoice"]).output().ok()?;
+    let out = std::process::Command::new("pgrep").args(["-x", "synthvoice"]).output().ok()?;
     let pid = String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string();
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // utime is field 14, stime 15 (1-indexed), after the comm field in parentheses.
@@ -216,7 +216,7 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = a.next().unwrap_or_else(|| "https://127.0.0.1:9443".into());
     let total: usize = a.next().and_then(|v| v.parse().ok()).unwrap_or(20);
     let speakers: usize = a.next().and_then(|v| v.parse().ok()).unwrap_or(total / 2);
-    let scene = std::env::var("WOLFVOICE_TEST_REGION")
+    let scene = std::env::var("SYNTHVOICE_TEST_REGION")
         .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000001".to_string());
     let scene = scene.as_str();
     let rt: Arc<dyn Runtime> = Arc::new(TokioRuntime);
@@ -306,7 +306,7 @@ async fn main() -> anyhow::Result<()> {
             println!("CPU per listener    : {:.1} ms/s", 1000.0 * cpu / elapsed / up as f64);
         }
     } else {
-        println!("service CPU         : could not read /proc (run this on the wolfvoice host)");
+        println!("service CPU         : could not read /proc (run this on the synthvoice host)");
     }
     // Each listener should receive ~50 packets/s for the whole window.
     let expect = (up as f64) * 50.0 * elapsed;

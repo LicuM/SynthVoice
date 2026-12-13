@@ -1,0 +1,1605 @@
+synthvoice — fork di wolfvoice
+===============================================================================
+
+Diff completo di wolfvoice (upstream, dallo zip originale) verso synthvoice.
+Applicabile dalla radice dell'albero wolfvoice con:  patch -p1 < synthvoice-fork.diff
+Le tre rinomine in contrib/ compaiono come coppie aggiunto/rimosso; GNU patch svuota e
+cancella da se' i tre file vecchi, quindi non serve alcun intervento manuale (verificato
+applicando il patch a una copia pulita: elenco file e contenuti coincidono esattamente).
+
+wolfvoice e' di Wolf Software Systems Ltd, Apache-2.0. Praticamente tutto il codice e
+tutto il progetto sono loro. Questo fork rinomina il servizio e porta tre modifiche.
+Il dettaglio completo sta in FORK.md, aggiunto qui.
+
+ATTRIBUZIONE - cosa NON e' stato toccato
+-----------------------------------------
+La rinomina e' stata fatta con regole esplicite, non con una sostituzione cieca, che
+avrebbe riscritto il copyright e rotto gli URL di terze parti. Sono rimasti intatti:
+
+  * NOTICE          il testo originale e' conservato integralmente; il fork aggiunge
+                    solo un'intestazione sopra. La Apache-2.0 sezione 4(d) lo impone.
+  * il copyright    "Copyright 2026 Wolf Software Systems Ltd", e authors in Cargo.toml
+  * i Credits       README, riscritti per dare conto della discendenza invece di
+                    cancellarla
+  * ogni URL verso  wolfsoftwaresystemsltd/os-webrtc-janus, Misterblue/os-webrtc-janus,
+                    wolf.uk.com, wolfterritories.org
+  * WolfStorm       nome del loro viewer browser, citato in README e docs/CLIENT.md
+
+MODIFICHE FUNZIONALI - tre, tutte piccole
+------------------------------------------
+1. src/session.rs, src/room.rs — Opus DTX e inband FEC, e niente somma quando non c'e'
+   nulla da sommare. Un ascoltatore senza nessuno entro MAX_DISTANCE riceve un mix di
+   soli zeri, e in una regione con avatar sparsi sono la maggioranza; upstream ne
+   codificava comunque 960 campioni ogni 20 ms, ed e' proprio l'encode per ascoltatore
+   che domina la CPU secondo le sue stesse misure.
+   NOTA: set_inband_fec(true) da solo e' un no-op — libopus dimensiona la ridondanza
+   sulla perdita ATTESA, che di default e' 0. Serve set_packet_loss_perc, incluso qui.
+
+2. src/mixer.rs — level_to_wire diventa logaritmica. Il viewer, per il proprio
+   microfono, calcola level = 0.18 + 0.1*log10(energia); upstream mappava il proprio
+   RMS linearmente con un "rms * 4.0" che il suo stesso commento dichiarava tarato a
+   orecchio. Una mappa lineare e una logaritmica coincidono in un punto e divergono ai
+   lati: nessun fattore di scala le riconcilia, solo la forma. Tre test nuovi
+   fissano la forma. Il punto di ancoraggio REF_RMS resta una scelta da confermare con
+   voce reale, ed e' documentato come tale.
+
+3. docs/SERVER.md — nuova sezione sul far girare piu' istanze. Nessun codice: le stanze
+   sono gia' indipendenti. Documenta anche cio' che NON si divide, cioe' che due regioni
+   confinanti su nodi diversi non condividono stanza.
+
+DA COMPLETARE
+--------------
+La rinomina non poteva inventare un repository per il fork. Tre punti portano il
+segnaposto YOUR-ORG/synthvoice e vanno corretti prima che l'installer funzioni:
+Cargo.toml (repository), setup.sh (REPO=), docs/SERVER.md (comandi di installazione).
+
+COMPILATO E TESTATO: cargo build --release senza warning, cargo test 34/34 verdi
+(rustc 1.98.1, Linux). I 34 sono i 31 di upstream piu' i tre aggiunti per la curva del
+livello. NON sono state eseguite le harness end-to-end examples/two_clients e
+examples/load_test, che richiedono un'istanza in esecuzione: vanno lanciate sull'host
+voce prima di fidarsi del DTX in produzione, perche' il risparmio che punta a ottenere
+si vede solo con ascoltatori davvero fuori portata fra loro.
+
+===============================================================================
+
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2508,6 +2508,31 @@
+ ]
+ 
+ [[package]]
++name = "synthvoice"
++version = "0.1.1"
++dependencies = [
++ "anyhow",
++ "async-trait",
++ "bytes",
++ "env_logger",
++ "futures",
++ "hyper",
++ "log",
++ "opus",
++ "parking_lot",
++ "reqwest",
++ "rtc",
++ "rustls 0.21.12",
++ "rustls-pemfile",
++ "serde",
++ "serde_json",
++ "tokio",
++ "tokio-rustls",
++ "uuid",
++ "webrtc",
++]
++
++[[package]]
+ name = "system-configuration"
+ version = "0.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3073,31 +3098,6 @@
+ ]
+ 
+ [[package]]
+-name = "wolfvoice"
+-version = "0.1.1"
+-dependencies = [
+- "anyhow",
+- "async-trait",
+- "bytes",
+- "env_logger",
+- "futures",
+- "hyper",
+- "log",
+- "opus",
+- "parking_lot",
+- "reqwest",
+- "rtc",
+- "rustls 0.21.12",
+- "rustls-pemfile",
+- "serde",
+- "serde_json",
+- "tokio",
+- "tokio-rustls",
+- "uuid",
+- "webrtc",
+-]
+-
+-[[package]]
+ name = "writeable"
+ version = "0.6.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,12 +1,12 @@
+ [package]
+-name = "wolfvoice"
++name = "synthvoice"
+ version = "0.1.1"
+ edition = "2021"
+ rust-version = "1.75"
+ description = "Spatial WebRTC voice service for OpenSimulator, speaking Linden Lab's voice protocol"
+ authors = ["Wolf Software Systems Ltd <paul@wolf.uk.com>"]
+ license = "Apache-2.0"
+-repository = "https://github.com/wolfsoftwaresystemsltd/wolfvoice"
++repository = "https://github.com/YOUR-ORG/synthvoice"
+ readme = "README.md"
+ keywords = ["opensimulator", "webrtc", "voice", "opensim", "spatial-audio"]
+ categories = ["multimedia::audio", "network-programming"]
+--- a/client/voice_llwebrtc.js
++++ b/client/voice_llwebrtc.js
+@@ -6,7 +6,7 @@
+  * interoperate with Firestorm: Firestorm does not join a mesh, it opens ONE peer
+  * connection to a server and expects that server to do the mixing. So we now speak
+  * the same contract, through the same region capability, to the same service
+- * (wolfvoice). Both viewers therefore land in the same room with the same
++ * (synthvoice). Both viewers therefore land in the same room with the same
+  * spatialisation.
+  *
+  * Consequences of the server doing the work — all deliberate:
+@@ -174,7 +174,7 @@
+     }
+ 
+     async _negotiate() {
+-        // No ICE servers. The viewer side needs none: wolfvoice answers from a
++        // No ICE servers. The viewer side needs none: synthvoice answers from a
+         // directly-attached public address, so its host candidate is routable and
+         // our own peer-reflexive address is learned from the connectivity check.
+         // (Firestorm cannot use STUN here either — llvoicewebrtc.cpp:2883 hardcodes
+--- a/contrib/10-install-wolfvoice-cert.sh
++++ /dev/null
+@@ -1,28 +0,0 @@
+-#!/bin/sh
+-# certbot DEPLOY hook — publish the cert to the voice service.
+-#
+-# The service runs as the unprivileged `wolfvoice` user and therefore cannot read
+-# /etc/letsencrypt/{live,archive} (root-only, 0700). Rather than loosen those, copy
+-# the two files it needs into /etc/wolfvoice/tls/ owned by wolfvoice:wolfvoice, key
+-# mode 0640. Written to a temp name and moved into place so the service never sees
+-# a half-written key.
+-#
+-# RENEWED_LINEAGE is set by certbot to /etc/letsencrypt/live/<name>.
+-set -eu
+-
+-: "${RENEWED_LINEAGE:?deploy hook invoked without RENEWED_LINEAGE}"
+-
+-DEST=/etc/wolfvoice/tls
+-install -d -o root -g wolfvoice -m 0750 "$DEST"
+-
+-# ROOT owns these; the service only reads them. That matters here because LXC's
+-# container-wide systemd drop-in clears ReadOnlyPaths=, so a compromised service
+-# would otherwise be able to rewrite its own TLS material.
+-install -o root -g wolfvoice -m 0644 "$RENEWED_LINEAGE/fullchain.pem" "$DEST/.fullchain.pem.new"
+-install -o root -g wolfvoice -m 0640 "$RENEWED_LINEAGE/privkey.pem"   "$DEST/.privkey.pem.new"
+-mv -f "$DEST/.fullchain.pem.new" "$DEST/fullchain.pem"
+-mv -f "$DEST/.privkey.pem.new"   "$DEST/privkey.pem"
+-
+-# Harmless until the unit exists; picks up the new cert once it does.
+-systemctl reload-or-restart wolfvoice.service 2>/dev/null || true
+-exit 0
+--- a/contrib/nftables.conf.example
++++ b/contrib/nftables.conf.example
+@@ -1,6 +1,6 @@
+ #!/usr/sbin/nft -f
+ #
+-# Example firewall for a wolfvoice host. Adapt the addresses, then:
++# Example firewall for a synthvoice host. Adapt the addresses, then:
+ #     cp this /etc/nftables.conf && nft -f /etc/nftables.conf
+ #     systemctl enable --now nftables
+ #
+--- a/contrib/wolfvoice.ini
++++ /dev/null
+@@ -1,49 +0,0 @@
+-; wolfvoice — WebRTC voice for an OpenSimulator region.
+-;
+-; Install as:  <region>/bin/config/wolfvoice.ini
+-;
+-; bin/config/ is deliberate: OpenSim reads every .ini in that directory AFTER
+-; OpenSim.ini and treats them as overrides (OpenSim/Region/Application/
+-; ConfigurationLoader.cs, "Override distro settings with contents of inidirectory",
+-; default inidirectory = "config"). Two useful consequences:
+-;   * a shared/templated OpenSim.ini can be re-copied without clobbering this, and
+-;   * with one OpenSim process per region, only that region is affected.
+-;
+-; If instead you run many regions in ONE simulator process, this enables WebRTC
+-; voice for ALL regions in that process — [WebRtcVoice] Enabled is read once per
+-; process, not per region.
+-;
+-; PREREQUISITES — see docs/OPENSIM.md:
+-;   1. REQUIRED: the os-webrtc-janus addon must be BUILT INTO your OpenSim — it
+-;      supplies WebRtcVoice.dll and the region-side capabilities. What you do NOT
+-;      need is a running Janus GATEWAY: the addon's WebRtcVoiceServiceConnector is
+-;      a JSON-RPC client that will post to any URL, and that is what points here.
+-;   2. Voice must be allowed on the ESTATE and on the PARCEL, or the viewer never
+-;      even asks for voice. This is the single most common reason for "it does
+-;      nothing": About Land -> Sound -> Allow Voice Chat.
+-
+-[WebRtcVoice]
+-    Enabled = true
+-
+-    ; Send both spatial and non-spatial voice to wolfvoice. This connector is a
+-    ; plain JSON-RPC 2.0 client and does not care that the far end is Rust rather
+-    ; than another OpenSim, which is what lets it target wolfvoice instead of a
+-    ; Janus gateway.
+-    SpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
+-    NonSpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
+-
+-    ; Your wolfvoice server. USE HTTPS with a certificate that .NET will trust
+-    ; (a normal Let's Encrypt cert is fine). The SDP carries the server's DTLS
+-    ; fingerprint, so an attacker who can rewrite plaintext signalling in flight
+-    ; could substitute their own and become the media endpoint.
+-    WebRtcVoiceServerURI = https://voice.example.org:9443
+-
+-    ; Verbose: logs entire SDP bodies. Useful on ONE region while diagnosing,
+-    ; wasteful across a fleet.
+-    MessageDetails = false
+-
+-[VivoxVoice]
+-    ; Turn Vivox off wherever WebRTC is on. Both modules register the SAME
+-    ; capability name and the LAST registration wins, so leaving both enabled is a
+-    ; race rather than a choice.
+-    enabled = false
+--- a/contrib/wolfvoice.service
++++ /dev/null
+@@ -1,51 +0,0 @@
+-[Unit]
+-Description=wolfvoice — shared WebRTC voice service for OpenSimulator
+-Documentation=https://github.com/wolfsoftwaresystemsltd/wolfvoice
+-After=network-online.target
+-Wants=network-online.target
+-StartLimitIntervalSec=0
+-
+-[Service]
+-Type=simple
+-User=wolfvoice
+-Group=wolfvoice
+-ExecStart=/usr/local/bin/wolfvoice
+-
+-Environment=RUST_LOG=info
+-
+-# REQUIRED. The PUBLIC address viewers must send voice media to. There is no
+-# default: it is the only address a viewer ever learns, because the Linden Lab
+-# voice protocol gives the server no way to trickle ICE candidates. Behind 1:1 NAT
+-# put the PUBLIC address here and forward the media port range to this host.
+-Environment=WOLFVOICE_PUBLIC_IP=203.0.113.10
+-
+-Restart=always
+-RestartSec=2
+-
+-# Hardening. The service needs nothing but its TLS keypair and its sockets.
+-NoNewPrivileges=yes
+-PrivateTmp=yes
+-PrivateDevices=yes
+-ProtectSystem=strict
+-ProtectHome=yes
+-ProtectKernelTunables=yes
+-ProtectKernelModules=yes
+-ProtectControlGroups=yes
+-ProtectClock=yes
+-RestrictSUIDSGID=yes
+-RestrictRealtime=yes
+-RestrictNamespaces=yes
+-LockPersonality=yes
+-MemoryDenyWriteExecute=yes
+-ReadOnlyPaths=/etc/wolfvoice
+-CapabilityBoundingSet=
+-AmbientCapabilities=
+-RestrictAddressFamilies=AF_INET AF_INET6
+-SystemCallFilter=@system-service
+-SystemCallErrorNumber=EPERM
+-
+-# Bounds a runaway rather than sizing normal use.
+-MemoryMax=2G
+-
+-[Install]
+-WantedBy=multi-user.target
+--- a/docs/OPENSIM.md
++++ b/docs/OPENSIM.md
+@@ -1,15 +1,15 @@
+ # Configuring OpenSimulator
+ 
+-Three things must be true before a viewer will use wolfvoice. Miss any one and the
++Three things must be true before a viewer will use synthvoice. Miss any one and the
+ symptom is silence with nothing obvious in the logs.
+ 
+ 1. Your OpenSim has the **os-webrtc-janus addon** compiled in.
+-2. The region is **configured** to send voice to wolfvoice.
++2. The region is **configured** to send voice to synthvoice.
+ 3. Voice is **allowed on the estate and on the parcel**.
+ 
+ ## 1. The addon
+ 
+-wolfvoice does not talk to OpenSim directly. It relies on
++synthvoice does not talk to OpenSim directly. It relies on
+ [os-webrtc-janus](https://github.com/wolfsoftwaresystemsltd/os-webrtc-janus) for the region-side
+ half: registering the `ProvisionVoiceAccountRequest`, `VoiceSignalingRequest` and
+ `ParcelVoiceInfoRequest` capabilities, advertising `VoiceServerType = webrtc` to the
+@@ -17,13 +17,13 @@
+ 
+ The addon ships two voice backends. `WebRtcJanusService` drives a Janus gateway;
+ `WebRtcVoiceServiceConnector` is a plain JSON-RPC 2.0 client that will post to any
+-URL. wolfvoice plugs into the second, so you do not need to run a **Janus gateway
++URL. synthvoice plugs into the second, so you do not need to run a **Janus gateway
+ server** — but you very much do need this addon.
+ 
+ The reason for choosing the connector rather than Janus is that Janus's AudioBridge
+ plugin is a conference mixer: one mix per room, and no WebRTC data channel. The parts
+ of Linden Lab's protocol that ride the data channel (position, per-user gain, mute,
+-the speaker roster) therefore have nowhere to travel. wolfvoice terminates that
++the speaker roster) therefore have nowhere to travel. synthvoice terminates that
+ channel and mixes per listener instead.
+ 
+ **First check whether your OpenSim already ships it.** Since 26 Feb 2026 the addon is
+@@ -73,7 +73,7 @@
+ into the `bin/` your regions run from, then restart the region.
+ 
+ All three DLLs are needed. `WebRtcJanusService.dll` is also built, and is simply
+-unused when you point the connector at wolfvoice. (A binary-only distribution with no
++unused when you point the connector at synthvoice. (A binary-only distribution with no
+ source tree cannot build the addon — build in a source tree of the exact same OpenSim
+ version and copy the DLLs in.)
+ 
+@@ -86,7 +86,7 @@
+ 
+ ## 2. Region configuration
+ 
+-Copy `contrib/wolfvoice.ini` to `<region>/bin/config/wolfvoice.ini` and set your
++Copy `contrib/synthvoice.ini` to `<region>/bin/config/synthvoice.ini` and set your
+ server URL:
+ 
+ ```ini
+@@ -247,7 +247,7 @@
+ # 1. place everywhere (no impact)
+ for d in /path/to/regions/*/bin; do
+     install -d "$d/config"
+-    install -m0644 wolfvoice.ini "$d/config/wolfvoice.ini"
++    install -m0644 synthvoice.ini "$d/config/synthvoice.ini"
+ done
+ 
+ # 2. activate on your normal restart cycle, or stagger deliberately
+@@ -267,11 +267,11 @@
+ ```
+ 
+ **New regions.** Whatever provisions your regions needs to place this file too.
+-If region directories are created from a template, put `bin/config/wolfvoice.ini` in
++If region directories are created from a template, put `bin/config/synthvoice.ini` in
+ the template; if a script builds them, have it copy the file from one canonical
+ location so voice config is edited in a single place.
+ 
+ ## Rollback
+ 
+-Delete `bin/config/wolfvoice.ini` (or set `Enabled = false`), re-enable
++Delete `bin/config/synthvoice.ini` (or set `Enabled = false`), re-enable
+ `[VivoxVoice]` if you want it back, and restart the region.
+--- a/docs/PROTOCOL.md
++++ b/docs/PROTOCOL.md
+@@ -205,7 +205,7 @@
+ already-mixed stream. That is the whole reason a per-listener mix is required: A and
+ B in the same room need different audio, because each is at a different place.
+ 
+-wolfvoice's distance model follows OpenSim's own spatial-voice channel defaults so
++synthvoice's distance model follows OpenSim's own spatial-voice channel defaults so
+ that a browser client using WebAudio locally and this server sound the same:
+ 
+ - reference distance **10 m** — no attenuation closer than this
+--- a/docs/SERVER.md
++++ b/docs/SERVER.md
+@@ -1,4 +1,4 @@
+-# Running the wolfvoice server
++# Running the synthvoice server
+ 
+ ## Requirements
+ 
+@@ -18,7 +18,7 @@
+ ## Install
+ 
+ ```bash
+-curl -fsSLO https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh
++curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+ less setup.sh
+ sudo bash setup.sh
+ ```
+@@ -27,19 +27,19 @@
+ 
+ ```bash
+ # 1. binary
+-curl -fsSLO https://github.com/wolfsoftwaresystemsltd/wolfvoice/releases/latest/download/wolfvoice-x86_64-linux-musl
+-curl -fsSLO https://github.com/wolfsoftwaresystemsltd/wolfvoice/releases/latest/download/wolfvoice-x86_64-linux-musl.sha256
+-sha256sum -c wolfvoice-x86_64-linux-musl.sha256
+-sudo install -m0755 wolfvoice-x86_64-linux-musl /usr/local/bin/wolfvoice
++curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl
++curl -fsSLO https://github.com/YOUR-ORG/synthvoice/releases/latest/download/synthvoice-x86_64-linux-musl.sha256
++sha256sum -c synthvoice-x86_64-linux-musl.sha256
++sudo install -m0755 synthvoice-x86_64-linux-musl /usr/local/bin/synthvoice
+ 
+ # 2. unprivileged user
+-sudo useradd --system --home-dir /var/lib/wolfvoice --create-home \
+-             --shell /usr/sbin/nologin wolfvoice
++sudo useradd --system --home-dir /var/lib/synthvoice --create-home \
++             --shell /usr/sbin/nologin synthvoice
+ 
+ # 3. TLS (see below), then the unit
+-sudo cp contrib/wolfvoice.service /etc/systemd/system/
+-sudo sed -i 's/203.0.113.10/YOUR.PUBLIC.IP/' /etc/systemd/system/wolfvoice.service
+-sudo systemctl daemon-reload && sudo systemctl enable --now wolfvoice
++sudo cp contrib/synthvoice.service /etc/systemd/system/
++sudo sed -i 's/203.0.113.10/YOUR.PUBLIC.IP/' /etc/systemd/system/synthvoice.service
++sudo systemctl daemon-reload && sudo systemctl enable --now synthvoice
+ ```
+ 
+ ## Configuration
+@@ -48,25 +48,25 @@
+ 
+ | Variable | Required | Meaning |
+ |---|---|---|
+-| `WOLFVOICE_PUBLIC_IP` | **yes** | Public address to advertise in ICE candidates. The service refuses to start without it rather than guess. |
++| `SYNTHVOICE_PUBLIC_IP` | **yes** | Public address to advertise in ICE candidates. The service refuses to start without it rather than guess. |
+ | `RUST_LOG` | no | `info` (default), or `debug` for per-session detail. |
+ 
+ Ports and paths are compile-time constants at the top of `src/main.rs`:
+ `RPC_BIND` (0.0.0.0:9443), `MEDIA_PORT_LO`/`HI` (40000–40999), and the TLS paths
+-under `/etc/wolfvoice/tls/`. If you change the media range, change your firewall to
++under `/etc/synthvoice/tls/`. If you change the media range, change your firewall to
+ match — they must agree.
+ 
+ ## TLS
+ 
+-The service reads `/etc/wolfvoice/tls/fullchain.pem` and `privkey.pem`, owned by the
+-`wolfvoice` user (key mode 0640). It does **not** read `/etc/letsencrypt` directly,
++The service reads `/etc/synthvoice/tls/fullchain.pem` and `privkey.pem`, owned by the
++`synthvoice` user (key mode 0640). It does **not** read `/etc/letsencrypt` directly,
+ which is root-only.
+ 
+ `setup.sh` installs three certbot hooks from `contrib/`:
+ 
+ - **pre**: adds port 80 to an nftables set, opening the ACME window
+ - **post**: removes it again — so 80 is shut except for the seconds a renewal needs
+-- **deploy**: republishes the renewed cert into `/etc/wolfvoice/tls` and reloads the
++- **deploy**: republishes the renewed cert into `/etc/synthvoice/tls` and reloads the
+   service
+ 
+ Verify the whole renewal path, hooks included:
+@@ -77,7 +77,7 @@
+ 
+ Two things worth knowing. `--dry-run` alone does **not** run deploy hooks, so a
+ broken deploy hook is invisible until the real renewal 60 days later — pass
+-`--run-deploy-hooks` and confirm the files in `/etc/wolfvoice/tls` actually change
++`--run-deploy-hooks` and confirm the files in `/etc/synthvoice/tls` actually change
+ (back-date them with `touch -d 2020-01-01` first if you want to be certain). And
+ `certbot renew` in non-interactive mode sleeps a random delay of up to 12 minutes
+ before doing anything, which looks exactly like a hang; `--no-random-sleep-on-renew`
+@@ -116,12 +116,12 @@
+ ## Operating
+ 
+ ```bash
+-systemctl status wolfvoice
+-journalctl -u wolfvoice -f
++systemctl status synthvoice
++journalctl -u synthvoice -f
+ 
+ # health, from a permitted region host or over loopback
+ curl -k https://127.0.0.1:9443/
+-# {"rooms":1,"service":"wolfvoice","sessions":3}
++# {"rooms":1,"service":"synthvoice","sessions":3}
+ ```
+ 
+ Useful log lines:
+@@ -132,7 +132,7 @@
+ - `data channel SLData` — the channel opened; this is the point at which a viewer
+   considers voice usable
+ - `answer SDP carries NO ICE candidates` — **fatal misconfiguration**; check
+-  `WOLFVOICE_PUBLIC_IP` and that the media range is bindable
++  `SYNTHVOICE_PUBLIC_IP` and that the media range is bindable
+ 
+ ## Capacity
+ 
+@@ -173,12 +173,49 @@
+ up to four at once, because Firestorm probes eight compass directions at twice its
+ 50 m audio range and opens a connection for each WebRTC-enabled region it finds.
+ 
++## Running more than one instance
++
++A single synthvoice is a single point of failure: if it stops, voice stops everywhere
++it is configured. `Restart=always` covers a crash, not a host failure. There is no
++clustering — but there does not need to be, because **rooms are already independent**.
++
++`RoomKey` is either `Spatial { region, parcel }` or `MultiAgent { channel }`
++(`src/room.rs`), a room's 20 ms tick is its own task, and nothing is shared between
++rooms. The viewer's side matches: it opens **one connection per audible region** and
++ignores joins announced by non-primary servers, so a region's voice never depends on
++another region's server.
++
++So instances are partitioned by pointing regions at different servers. Nothing to
++configure here — it is one line per region on the OpenSim side, in that region's
++`bin/config/os-webrtc-janus.ini`:
++
++```ini
++# regions on voice node A
++WebRtcVoiceServerURI = https://voice-a.example.org:9443
++
++# regions on voice node B
++WebRtcVoiceServerURI = https://voice-b.example.org:9443
++```
++
++Losing a node then costs voice only on the regions assigned to it.
++
++**The one thing that does not split.** Neighbouring regions on different nodes each
++work correctly — the viewer holds separate sessions — but they do not share a room,
++so a viewer standing at the border hears only the region whose node it is connected
++to for that stream. Voice does not carry across the seam between nodes the way it
++does between regions on the same node.
++
++Group up accordingly: keep regions that people move between, or stand at the borders
++of, on the same node, and split along boundaries nobody talks across. An isolated
++sim, or a cluster of estates that never touch, is a clean cut. A four-corner
++continent is not.
++
+ ## Upgrading
+ 
+ ```bash
+-sudo systemctl stop wolfvoice
+-sudo install -m0755 wolfvoice-new /usr/local/bin/wolfvoice
+-sudo systemctl start wolfvoice
++sudo systemctl stop synthvoice
++sudo install -m0755 synthvoice-new /usr/local/bin/synthvoice
++sudo systemctl start synthvoice
+ ```
+ 
+ Sessions do not survive a restart, but viewers re-provision automatically within a
+--- a/docs/TROUBLESHOOTING.md
++++ b/docs/TROUBLESHOOTING.md
+@@ -32,16 +32,16 @@
+ 
+ ## Sessions are created but never reach "Connected"
+ 
+-`journalctl -u wolfvoice` shows `session wv-… port 400xx` but never
++`journalctl -u synthvoice` shows `session wv-… port 400xx` but never
+ `connection state Connected`.
+ 
+ **First check your own answer.** If the log shows
+ `answer SDP carries NO ICE candidates`, that is fatal and the fix is configuration:
+-`WOLFVOICE_PUBLIC_IP` must be set to a genuinely reachable public address, and the
++`SYNTHVOICE_PUBLIC_IP` must be set to a genuinely reachable public address, and the
+ media port range must be bindable.
+ 
+ **Then check UDP reachability.** The viewer must be able to reach
+-`WOLFVOICE_PUBLIC_IP` on the media range. Confirm the firewall opens
++`SYNTHVOICE_PUBLIC_IP` on the media range. Confirm the firewall opens
+ `udp dport 40000-40999` to the world, and that any upstream NAT forwards it.
+ 
+ **If it is one particular user**, it may simply be their network. There is no TURN
+@@ -97,7 +97,7 @@
+ ## Departed users stay in the voice panel
+ 
+ The server must send `{"<uuid>":{"l":true}}` when a session ends. Nothing else
+-expires a participant. wolfvoice sends it on session teardown, but only when that
++expires a participant. synthvoice sends it on session teardown, but only when that
+ agent has no *other* session left in the room — an agent legitimately holds one
+ session per audible region, and losing a neighbour connection does not mean they left.
+ 
+@@ -123,13 +123,13 @@
+ ## Certificate expired even though certbot ran
+ 
+ The renewal succeeded but the **deploy hook** did not run or failed, so
+-`/etc/wolfvoice/tls` still holds the old files. `certbot renew --dry-run` does *not*
++`/etc/synthvoice/tls` still holds the old files. `certbot renew --dry-run` does *not*
+ exercise deploy hooks by default, which is exactly why this goes unnoticed:
+ 
+ ```bash
+-sudo touch -d 2020-01-01 /etc/wolfvoice/tls/fullchain.pem
++sudo touch -d 2020-01-01 /etc/synthvoice/tls/fullchain.pem
+ sudo certbot renew --dry-run --no-random-sleep-on-renew --run-deploy-hooks
+-ls -l /etc/wolfvoice/tls/     # the timestamps MUST have changed
++ls -l /etc/synthvoice/tls/     # the timestamps MUST have changed
+ ```
+ 
+ ## certbot appears to hang
+@@ -140,7 +140,7 @@
+ 
+ ## Region will not start after adding the config
+ 
+-A malformed ini stops OpenSim booting. Remove `bin/config/wolfvoice.ini`, confirm the
++A malformed ini stops OpenSim booting. Remove `bin/config/synthvoice.ini`, confirm the
+ region starts, then re-add it — and always validate on **one** region before rolling
+ out to a fleet.
+ 
+--- a/examples/load_test.rs
++++ b/examples/load_test.rs
+@@ -5,7 +5,7 @@
+ //! reason about from first principles, so measure it instead of guessing before
+ //! deciding how many regions to switch on.
+ //!
+-//! Run ON the wolfvoice host:
++//! Run ON the synthvoice host:
+ //!     cargo run --release --example load_test -- https://127.0.0.1:9443 30 10
+ //!         (endpoint, total clients, speakers)
+ //!
+@@ -198,7 +198,7 @@
+ 
+ /// Service CPU time (user+sys) in seconds, read from /proc.
+ fn service_cpu_secs() -> Option<f64> {
+-    let out = std::process::Command::new("pgrep").args(["-x", "wolfvoice"]).output().ok()?;
++    let out = std::process::Command::new("pgrep").args(["-x", "synthvoice"]).output().ok()?;
+     let pid = String::from_utf8_lossy(&out.stdout).split_whitespace().next()?.to_string();
+     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+     // utime is field 14, stime 15 (1-indexed), after the comm field in parentheses.
+@@ -216,7 +216,7 @@
+     let endpoint = a.next().unwrap_or_else(|| "https://127.0.0.1:9443".into());
+     let total: usize = a.next().and_then(|v| v.parse().ok()).unwrap_or(20);
+     let speakers: usize = a.next().and_then(|v| v.parse().ok()).unwrap_or(total / 2);
+-    let scene = std::env::var("WOLFVOICE_TEST_REGION")
++    let scene = std::env::var("SYNTHVOICE_TEST_REGION")
+         .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000001".to_string());
+     let scene = scene.as_str();
+     let rt: Arc<dyn Runtime> = Arc::new(TokioRuntime);
+@@ -306,7 +306,7 @@
+             println!("CPU per listener    : {:.1} ms/s", 1000.0 * cpu / elapsed / up as f64);
+         }
+     } else {
+-        println!("service CPU         : could not read /proc (run this on the wolfvoice host)");
++        println!("service CPU         : could not read /proc (run this on the synthvoice host)");
+     }
+     // Each listener should receive ~50 packets/s for the whole window.
+     let expect = (up as f64) * 50.0 * elapsed;
+--- a/examples/two_clients.rs
++++ b/examples/two_clients.rs
+@@ -1,4 +1,4 @@
+-//! End-to-end test: two synthetic viewers against a running wolfvoice.
++//! End-to-end test: two synthetic viewers against a running synthvoice.
+ //!
+ //! This exists because the service would otherwise ship having never answered a
+ //! real SDP offer. It exercises the whole path a viewer takes:
+@@ -14,7 +14,7 @@
+ //!   6. have client A emit a tone and confirm client B receives non-silent RTP,
+ //!      which proves the per-listener mixer is actually mixing.
+ //!
+-//! Run ON the wolfvoice host (the JSON-RPC port is firewalled to the region hosts,
++//! Run ON the synthvoice host (the JSON-RPC port is firewalled to the region hosts,
+ //! but `iif lo accept` permits loopback):
+ //!     cargo run --example two_clients -- https://127.0.0.1:9443
+ //!
+@@ -371,7 +371,7 @@
+     let endpoint = std::env::args()
+         .nth(1)
+         .unwrap_or_else(|| "https://127.0.0.1:9443".to_string());
+-    let scene = std::env::var("WOLFVOICE_TEST_REGION")
++    let scene = std::env::var("SYNTHVOICE_TEST_REGION")
+         .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000001".to_string());
+     let scene = scene.as_str();
+     let runtime: Arc<dyn Runtime> = Arc::new(TokioRuntime);
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -1,6 +1,6 @@
+ name: release
+ 
+-# Builds wolfvoice for every supported platform and attaches the binaries to a
++# Builds synthvoice for every supported platform and attaches the binaries to a
+ # GitHub Release. Triggered by pushing a tag like v0.1.0, or manually.
+ #
+ # setup.sh downloads from these release assets, so the asset NAMES are part of the
+@@ -24,19 +24,19 @@
+         include:
+           - os: ubuntu-latest
+             target: x86_64-unknown-linux-gnu
+-            asset: wolfvoice-x86_64-linux-gnu
++            asset: synthvoice-x86_64-linux-gnu
+           # Static builds run on any Linux regardless of glibc version, which is
+           # what setup.sh prefers.
+           - os: ubuntu-latest
+             target: x86_64-unknown-linux-musl
+-            asset: wolfvoice-x86_64-linux-musl
++            asset: synthvoice-x86_64-linux-musl
+             musl: true
+           - os: ubuntu-24.04-arm
+             target: aarch64-unknown-linux-gnu
+-            asset: wolfvoice-aarch64-linux-gnu
++            asset: synthvoice-aarch64-linux-gnu
+           - os: ubuntu-24.04-arm
+             target: aarch64-unknown-linux-musl
+-            asset: wolfvoice-aarch64-linux-musl
++            asset: synthvoice-aarch64-linux-musl
+             musl: true
+           # macOS and Windows are NOT built here, deliberately. Both are blocked on
+           # the same upstream knot in the opus crate, which vendors libopus and
+@@ -90,9 +90,9 @@
+         run: |
+           mkdir -p dist
+           if [ "${{ runner.os }}" = "Windows" ]; then
+-            cp "target/${{ matrix.target }}/release/wolfvoice.exe" "dist/${{ matrix.asset }}"
++            cp "target/${{ matrix.target }}/release/synthvoice.exe" "dist/${{ matrix.asset }}"
+           else
+-            cp "target/${{ matrix.target }}/release/wolfvoice" "dist/${{ matrix.asset }}"
++            cp "target/${{ matrix.target }}/release/synthvoice" "dist/${{ matrix.asset }}"
+             chmod +x "dist/${{ matrix.asset }}"
+           fi
+           # A checksum beside each binary, so setup.sh can verify what it fetched.
+--- a/NOTICE
++++ b/NOTICE
+@@ -1,3 +1,13 @@
++synthvoice
++Copyright 2026 Wolf Software Systems Ltd (as wolfvoice)
++
++synthvoice is a fork of wolfvoice, https://github.com/wolfsoftwaresystemsltd/wolfvoice.
++Apache-2.0 section 4(d) requires this NOTICE to be carried forward in derivative works,
++so the original text follows unaltered. The fork adds no new copyright holder: the
++changes it carries (see FORK.md) are contributed under the same licence.
++
++--- original wolfvoice NOTICE, unchanged ---
++
+ wolfvoice
+ Copyright 2026 Wolf Software Systems Ltd
+ 
+--- a/README.md
++++ b/README.md
+@@ -1,13 +1,19 @@
+-# wolfvoice
++# synthvoice
++
++> **A fork of [wolfvoice](https://github.com/wolfsoftwaresystemsltd/wolfvoice)** by Wolf
++> Software Systems Ltd, Apache-2.0. Renamed to avoid any confusion with the upstream
++> project, which remains the origin of essentially all of this code. What differs is
++> listed in **[FORK.md](FORK.md)**; everything else, including the design and the
++> protocol work, is theirs.
+ 
+ Spatial WebRTC voice for [OpenSimulator](http://opensimulator.org) — one service that
+ Firestorm and browser-based viewers both reach through the region's own capabilities,
+ so users of different viewers hear each other, positionally.
+ 
+-wolfvoice is a **voice service backend for
++synthvoice is a **voice service backend for
+ [os-webrtc-janus](https://github.com/wolfsoftwaresystemsltd/os-webrtc-janus)**. That addon does the
+ OpenSimulator half — capabilities, provider advertisement, session bookkeeping — and
+-wolfvoice is an alternative to point it at when you want the mixing done differently.
++synthvoice is an alternative to point it at when you want the mixing done differently.
+ 
+ ```
+ Firestorm 7.1.10+  /  browser viewer
+@@ -16,7 +22,7 @@
+ OpenSim region  +  os-webrtc-janus addon   ← REQUIRED
+         │          forwards the caps onward as JSON-RPC
+         ▼
+-   wolfvoice  ── answers the SDP, terminates DTLS/SRTP/SCTP,
++   synthvoice  ── answers the SDP, terminates DTLS/SRTP/SCTP,
+         │         mixes a SEPARATE stream per listener
+         ▼
+    viewers   (UDP media)
+@@ -30,8 +36,8 @@
+ 
+ What you can skip is running a **Janus gateway server** alongside it. The addon ships
+ two backends: `WebRtcJanusService` (which drives Janus) and
+-`WebRtcVoiceServiceConnector` (a JSON-RPC client that will post to any URL). wolfvoice
+-plugs into the second, so you point the addon at wolfvoice instead of at Janus.
++`WebRtcVoiceServiceConnector` (a JSON-RPC client that will post to any URL). synthvoice
++plugs into the second, so you point the addon at synthvoice instead of at Janus.
+ 
+ **For the voice server**
+ 
+@@ -58,7 +64,7 @@
+ **server**: the viewer sends its position, gain and mute requests *up* a data channel
+ and receives one already-mixed audio stream plus a participant roster *down* it.
+ 
+-wolfvoice therefore computes **a distinct mix for every listener**. If A is east of B,
++synthvoice therefore computes **a distinct mix for every listener**. If A is east of B,
+ A hears B on their right while B simultaneously hears A on their left — which one
+ shared room mix cannot express, however it is panned.
+ 
+@@ -68,11 +74,11 @@
+ reasonable choices for what AudioBridge is for, but they mean the parts of LL's
+ protocol that ride the data channel — position, per-user gain, mute, the speaker
+ roster — have nowhere to travel, and the viewer will not consider voice ready until
+-that channel opens. wolfvoice accepts the data channel and does the mixing itself,
++that channel opens. synthvoice accepts the data channel and does the mixing itself,
+ which is the whole reason it exists.
+ 
+ If you want a straightforward conference-style voice service, os-webrtc-janus with
+-Janus is a simpler deployment and the sensible default. Choose wolfvoice when you want
++Janus is a simpler deployment and the sensible default. Choose synthvoice when you want
+ positional audio.
+ 
+ ## Quick start
+@@ -80,7 +86,7 @@
+ ### 1. Install the voice server
+ 
+ ```bash
+-curl -fsSLO https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh
++curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+ less setup.sh          # it runs as root; read it first
+ sudo bash setup.sh
+ ```
+@@ -158,24 +164,24 @@
+ 
+ Whichever route: you need `WebRtcVoice.dll`, `WebRtcVoiceServiceModule.dll` and
+ `WebRtcVoiceRegionModule.dll` in the runtime `bin/` (the also-built
+-`WebRtcJanusService.dll` is simply unused when pointing at wolfvoice). The modules
++`WebRtcJanusService.dll` is simply unused when pointing at synthvoice). The modules
+ load at startup — **restart the region** after copying.
+ 
+ ### 3. Configure each region
+ 
+-Create **`<region>/bin/config/wolfvoice.ini`** — a copy of
+-[`contrib/wolfvoice.ini`](contrib/wolfvoice.ini) — with your server URL:
++Create **`<region>/bin/config/synthvoice.ini`** — a copy of
++[`contrib/synthvoice.ini`](contrib/synthvoice.ini) — with your server URL:
+ 
+ ```ini
+ [WebRtcVoice]
+     Enabled = true
+ 
+-    ; Point the addon's JSON-RPC connector at wolfvoice, for both spatial
++    ; Point the addon's JSON-RPC connector at synthvoice, for both spatial
+     ; (region/parcel) and non-spatial (group, IM) voice.
+     SpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
+     NonSpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
+ 
+-    ; Your wolfvoice server. HTTPS, with a certificate .NET will trust.
++    ; Your synthvoice server. HTTPS, with a certificate .NET will trust.
+     WebRtcVoiceServerURI = https://voice.example.org:9443
+ 
+     ; Logs entire SDP bodies. Handy on one region while diagnosing.
+@@ -214,7 +220,7 @@
+ ```bash
+ # from a permitted region host
+ curl https://voice.example.org:9443/
+-# {"rooms":0,"service":"wolfvoice","sessions":0}
++# {"rooms":0,"service":"synthvoice","sessions":0}
+ ```
+ 
+ ## Documentation
+@@ -290,22 +296,26 @@
+   the viewer's address from the connectivity check — but a user whose network blocks
+   outbound UDP cannot use voice at all. The client is told, rather than failing
+   silently.
+-- **Single instance.** If wolfvoice is down, voice is down everywhere it is
++- **Single instance.** If synthvoice is down, voice is down everywhere it is
+   configured. `Restart=always` covers a crash, not a host failure.
+ - **Group and IM voice** (`channel_type: multiagent`) is implemented and rooms are
+   keyed correctly, but has had far less exercise than spatial voice.
+ 
+ ## Credits
+ 
+-Built by **Wolf Software Systems Ltd** for the
+-[Wolf Territories Grid](https://wolfterritories.org), and released for the wider
+-OpenSimulator community.
+-
+-wolfvoice stands on **[os-webrtc-janus](https://github.com/Misterblue/os-webrtc-janus)
+-by Robert Adams**, which brought WebRTC voice to OpenSimulator and supplies the
+-region-side capability handlers, provider advertisement and session plumbing this
+-service depends on. wolfvoice is only a backend for it; the hard integration work with
+-OpenSimulator is his.
++synthvoice is a fork of **[wolfvoice](https://github.com/wolfsoftwaresystemsltd/wolfvoice)**,
++built by **Wolf Software Systems Ltd** for the
++[Wolf Territories Grid](https://wolfterritories.org) and released for the wider
++OpenSimulator community under Apache-2.0. The design — per-listener spatial mixing over
++the `SLData` data channel, the distance model, the whole reading of Linden Lab's wire
++protocol — is theirs. This fork renames the service and carries a small number of
++changes on top; see [FORK.md](FORK.md).
++
++wolfvoice, and so synthvoice, stands on
++**[os-webrtc-janus](https://github.com/Misterblue/os-webrtc-janus) by Robert Adams**,
++which brought WebRTC voice to OpenSimulator and supplies the region-side capability
++handlers, provider advertisement and session plumbing this service depends on.
++synthvoice is only a backend for it; the hard integration work with OpenSimulator is his.
+ 
+ The wire protocol is Linden Lab's, as implemented in
+ [Firestorm](https://www.firestormviewer.org/).
+--- a/setup.sh
++++ b/setup.sh
+@@ -1,18 +1,18 @@
+ #!/usr/bin/env bash
+ #
+-# wolfvoice installer.
++# synthvoice installer.
+ #
+-#   curl -fsSL https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh | sudo bash
++#   curl -fsSL https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh | sudo bash
+ #
+ # or, to see what it will do first (recommended):
+ #
+-#   curl -fsSLO https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh
++#   curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
+ #   less setup.sh && sudo bash setup.sh
+ #
+ # What it does:
+ #   1. works out your platform and downloads the matching release binary
+ #   2. verifies its published SHA-256
+-#   3. creates an unprivileged `wolfvoice` system user
++#   3. creates an unprivileged `synthvoice` system user
+ #   4. obtains a TLS certificate with certbot, and installs renewal hooks that
+ #      open port 80 only for the seconds a renewal needs it
+ #   5. installs and starts a hardened systemd unit
+@@ -25,11 +25,11 @@
+ 
+ set -euo pipefail
+ 
+-REPO="wolfsoftwaresystemsltd/wolfvoice"
++REPO="YOUR-ORG/synthvoice"
+ PREFIX="${PREFIX:-/usr/local/bin}"
+-CONFDIR="/etc/wolfvoice"
++CONFDIR="/etc/synthvoice"
+ TLSDIR="$CONFDIR/tls"
+-SERVICE_USER="wolfvoice"
++SERVICE_USER="synthvoice"
+ RPC_PORT="${RPC_PORT:-9443}"
+ MEDIA_LO="${MEDIA_LO:-40000}"
+ MEDIA_HI="${MEDIA_HI:-40999}"
+@@ -48,10 +48,10 @@
+ # preferred because it does not care about your glibc version, which matters on
+ # older distributions; the gnu build is the fallback.
+ case "$os:$arch" in
+-    Linux:x86_64)              assets="wolfvoice-x86_64-linux-musl wolfvoice-x86_64-linux-gnu" ;;
+-    Linux:aarch64|Linux:arm64) assets="wolfvoice-aarch64-linux-musl wolfvoice-aarch64-linux-gnu" ;;
++    Linux:x86_64)              assets="synthvoice-x86_64-linux-musl synthvoice-x86_64-linux-gnu" ;;
++    Linux:aarch64|Linux:arm64) assets="synthvoice-aarch64-linux-musl synthvoice-aarch64-linux-gnu" ;;
+     *) die "no prebuilt binary for $os/$arch — build from source:
+-    git clone https://github.com/$REPO && cd wolfvoice && cargo build --release
++    git clone https://github.com/$REPO && cd synthvoice && cargo build --release
+   (needs a Rust toolchain and cmake; macOS and Windows are build-from-source
+    only, see .github/workflows/release.yml for why)" ;;
+ esac
+@@ -67,8 +67,8 @@
+ # protocol gives the server no way to trickle ICE candidates. Offer a best guess
+ # but make the operator confirm it.
+ guess=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1 || true)
+-if [ -n "${WOLFVOICE_PUBLIC_IP:-}" ]; then
+-    public_ip="$WOLFVOICE_PUBLIC_IP"
++if [ -n "${SYNTHVOICE_PUBLIC_IP:-}" ]; then
++    public_ip="$SYNTHVOICE_PUBLIC_IP"
+ else
+     printf '  Public IP viewers will send voice media to [%s]: ' "${guess:-none found}"
+     read -r public_ip < /dev/tty || true
+@@ -77,8 +77,8 @@
+ [ -n "$public_ip" ] || die "a public IP is required"
+ info "public media address : $public_ip"
+ 
+-if [ -n "${WOLFVOICE_HOSTNAME:-}" ]; then
+-    hostname_fqdn="$WOLFVOICE_HOSTNAME"
++if [ -n "${SYNTHVOICE_HOSTNAME:-}" ]; then
++    hostname_fqdn="$SYNTHVOICE_HOSTNAME"
+ else
+     printf '  DNS name for this service (must already point here, for TLS): '
+     read -r hostname_fqdn < /dev/tty || true
+@@ -101,7 +101,7 @@
+ base="https://github.com/$REPO/releases/latest/download"
+ asset=""
+ for candidate in $assets; do
+-    if curl -fsSL "$base/$candidate" -o "$tmp/wolfvoice" 2>/dev/null \
++    if curl -fsSL "$base/$candidate" -o "$tmp/synthvoice" 2>/dev/null \
+     && curl -fsSL "$base/$candidate.sha256" -o "$tmp/sum" 2>/dev/null; then
+         asset="$candidate"
+         break
+@@ -113,19 +113,19 @@
+ 
+ step "Verifying checksum"
+ want=$(awk '{print $1}' "$tmp/sum")
+-got=$(sha256sum "$tmp/wolfvoice" | awk '{print $1}')
++got=$(sha256sum "$tmp/synthvoice" | awk '{print $1}')
+ [ "$want" = "$got" ] || die "checksum mismatch: expected $want, got $got"
+ info "sha256 ok"
+ 
+ # ── install ───────────────────────────────────────────────────────────────────
+ step "Installing"
+ id "$SERVICE_USER" >/dev/null 2>&1 || \
+-    useradd --system --home-dir /var/lib/wolfvoice --create-home \
++    useradd --system --home-dir /var/lib/synthvoice --create-home \
+             --shell /usr/sbin/nologin "$SERVICE_USER"
+ info "service user: $SERVICE_USER"
+ 
+-install -o root -g root -m 0755 "$tmp/wolfvoice" "$PREFIX/wolfvoice"
+-info "binary: $PREFIX/wolfvoice"
++install -o root -g root -m 0755 "$tmp/synthvoice" "$PREFIX/synthvoice"
++info "binary: $PREFIX/synthvoice"
+ 
+ install -d -o root -g "$SERVICE_USER" -m 0750 "$TLSDIR"
+ 
+@@ -150,7 +150,7 @@
+     if [ -f contrib/10-open-acme-port.sh ]; then
+         install -m 0750 contrib/10-open-acme-port.sh    /etc/letsencrypt/renewal-hooks/pre/
+         install -m 0750 contrib/10-close-acme-port.sh   /etc/letsencrypt/renewal-hooks/post/
+-        install -m 0750 contrib/10-install-wolfvoice-cert.sh /etc/letsencrypt/renewal-hooks/deploy/
++        install -m 0750 contrib/10-install-synthvoice-cert.sh /etc/letsencrypt/renewal-hooks/deploy/
+         info "renewal hooks installed"
+     else
+         info "contrib/ not found (running from a piped script) — install the"
+@@ -164,7 +164,7 @@
+         || die "certbot failed — check that port 80 is open and DNS points here"
+ 
+     RENEWED_LINEAGE="/etc/letsencrypt/live/$hostname_fqdn" \
+-        bash /etc/letsencrypt/renewal-hooks/deploy/10-install-wolfvoice-cert.sh 2>/dev/null || {
++        bash /etc/letsencrypt/renewal-hooks/deploy/10-install-synthvoice-cert.sh 2>/dev/null || {
+             install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0644 \
+                 "/etc/letsencrypt/live/$hostname_fqdn/fullchain.pem" "$TLSDIR/fullchain.pem"
+             install -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0640 \
+@@ -175,14 +175,14 @@
+ 
+ # ── systemd ───────────────────────────────────────────────────────────────────
+ step "systemd unit"
+-unit=/etc/systemd/system/wolfvoice.service
+-if [ -f contrib/wolfvoice.service ]; then
+-    sed "s|^Environment=WOLFVOICE_PUBLIC_IP=.*|Environment=WOLFVOICE_PUBLIC_IP=$public_ip|" \
+-        contrib/wolfvoice.service > "$unit"
++unit=/etc/systemd/system/synthvoice.service
++if [ -f contrib/synthvoice.service ]; then
++    sed "s|^Environment=SYNTHVOICE_PUBLIC_IP=.*|Environment=SYNTHVOICE_PUBLIC_IP=$public_ip|" \
++        contrib/synthvoice.service > "$unit"
+ else
+     cat > "$unit" <<UNIT
+ [Unit]
+-Description=wolfvoice — shared WebRTC voice service for OpenSimulator
++Description=synthvoice — shared WebRTC voice service for OpenSimulator
+ After=network-online.target
+ Wants=network-online.target
+ StartLimitIntervalSec=0
+@@ -191,9 +191,9 @@
+ Type=simple
+ User=$SERVICE_USER
+ Group=$SERVICE_USER
+-ExecStart=$PREFIX/wolfvoice
++ExecStart=$PREFIX/synthvoice
+ Environment=RUST_LOG=info
+-Environment=WOLFVOICE_PUBLIC_IP=$public_ip
++Environment=SYNTHVOICE_PUBLIC_IP=$public_ip
+ Restart=always
+ RestartSec=2
+ NoNewPrivileges=yes
+@@ -212,21 +212,21 @@
+ UNIT
+ fi
+ systemctl daemon-reload
+-systemctl enable --now wolfvoice
++systemctl enable --now synthvoice
+ sleep 2
+ 
+-if [ "$(systemctl is-active wolfvoice)" != "active" ]; then
++if [ "$(systemctl is-active synthvoice)" != "active" ]; then
+     printf '\n'
+-    journalctl -u wolfvoice -n 20 --no-pager || true
+-    die "wolfvoice did not start — see the log above"
++    journalctl -u synthvoice -n 20 --no-pager || true
++    die "synthvoice did not start — see the log above"
+ fi
+-info "wolfvoice is running"
++info "synthvoice is running"
+ 
+ # ── what is left for the operator ─────────────────────────────────────────────
+ cat <<EOF
+ 
+ ────────────────────────────────────────────────────────────────────────────
+- wolfvoice is installed and running. TWO things are still up to you.
++ synthvoice is installed and running. TWO things are still up to you.
+ ────────────────────────────────────────────────────────────────────────────
+ 
+ 1) FIREWALL. Open these, and no more:
+@@ -246,7 +246,7 @@
+ 
+ 2) EACH OPENSIM REGION. Two separate things, and both are required:
+ 
+-   a) Copy contrib/wolfvoice.ini to  <region>/bin/config/wolfvoice.ini
++   a) Copy contrib/synthvoice.ini to  <region>/bin/config/synthvoice.ini
+       and set:
+           WebRtcVoiceServerURI = https://$hostname_fqdn:${RPC_PORT}
+       Your OpenSim MUST have the os-webrtc-janus addon compiled in — it provides
+@@ -271,9 +271,9 @@
+ Check it is alive (from a permitted region host):
+ 
+      curl https://$hostname_fqdn:${RPC_PORT}/
+-     -> {"rooms":0,"service":"wolfvoice","sessions":0}
++     -> {"rooms":0,"service":"synthvoice","sessions":0}
+ 
+-Logs:   journalctl -u wolfvoice -f
++Logs:   journalctl -u synthvoice -f
+ Docs:   https://github.com/$REPO
+ 
+ EOF
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -45,15 +45,15 @@
+ /// If the machine has the address directly attached (the common case on a VPS),
+ /// use it as-is. Behind 1:1 NAT you must still advertise the PUBLIC address here,
+ /// and forward the media port range to this host.
+-const PUBLIC_IP_ENV: &str = "WOLFVOICE_PUBLIC_IP";
++const PUBLIC_IP_ENV: &str = "SYNTHVOICE_PUBLIC_IP";
+ 
+ /// Media port range. Must match the UDP range opened in your firewall, and is also
+ /// the ceiling on concurrent sessions (one socket per peer connection).
+ const MEDIA_PORT_LO: u16 = 40000;
+ const MEDIA_PORT_HI: u16 = 40999;
+ 
+-const TLS_CERT: &str = "/etc/wolfvoice/tls/fullchain.pem";
+-const TLS_KEY: &str = "/etc/wolfvoice/tls/privkey.pem";
++const TLS_CERT: &str = "/etc/synthvoice/tls/fullchain.pem";
++const TLS_KEY: &str = "/etc/synthvoice/tls/privkey.pem";
+ 
+ /// Mixer cadence. One Opus frame per tick per listener.
+ const TICK: Duration = Duration::from_millis(20);
+@@ -362,7 +362,7 @@
+     // A tiny health endpoint, reachable only from the allow-listed region hosts.
+     if req.method() == Method::GET {
+         let body = json!({
+-            "service": "wolfvoice",
++            "service": "synthvoice",
+             "sessions": app.sessions.session_count(),
+             "rooms": app.sessions.rooms().len(),
+         });
+@@ -523,7 +523,7 @@
+     let listener = tokio::net::TcpListener::bind(addr).await?;
+ 
+     log::info!(
+-        "wolfvoice listening on {addr} (TLS), media {MEDIA_PORT_LO}-{MEDIA_PORT_HI}/udp on {public_ip}"
++        "synthvoice listening on {addr} (TLS), media {MEDIA_PORT_LO}-{MEDIA_PORT_HI}/udp on {public_ip}"
+     );
+ 
+     loop {
+--- a/src/mixer.rs
++++ b/src/mixer.rs
+@@ -124,20 +124,43 @@
+     (angle.cos() as f32, angle.sin() as f32)
+ }
+ 
++/// Normalised RMS that maps exactly onto the viewer's speaking threshold.
++///
++/// -40 dBFS: quiet-but-clear speech. Above it the indicator lights, below it room
++/// tone and breath do not. This is the one value here NOT derivable from the
++/// viewer: its own curve is fed by `microphoneEnergy`, a windowed RMS on libwebrtc's
++/// internal sample scale (llwebrtc.cpp:269) which is not the normalised [-1,1] our
++/// mixed frames use, so the two cannot be equated by reading the source alone.
++/// Calibrate against real speech if the indicator proves too eager or too deaf.
++pub const REF_RMS: f32 = 0.01;
++
+ /// RMS level of a mono frame, mapped to the viewer's 0-128 `p` scale.
+ ///
+-/// Source: llvoicewebrtc.cpp:3227 — the viewer computes mLevel = p / 128.0, and
+-/// llvoicewebrtc.cpp:1938 treats mLevel > SPEAKING_AUDIO_LEVEL (0.30) as speaking.
++/// The viewer computes `mLevel = p / 128.0` and treats `mLevel > SPEAKING_AUDIO_LEVEL`
++/// (0.30) as speaking. For its OWN microphone it derives that level from
++/// llwebrtc.cpp's `-20 * log10(microphoneEnergy)` passed through
++/// `LEVEL_START_POINT - LEVEL_SCALE * x` (0.18 - 0.005x), which reduces to
++///
++///     level = 0.18 + 0.1 * log10(energy)
++///
++/// i.e. LOGARITHMIC in amplitude. This function used to map its own RMS LINEARLY
++/// (`rms * 4.0`), and no scale factor can reconcile a linear map with a log one:
++/// they agree at a single point and diverge either side, so a remote speaker's
++/// indicator lit at a different loudness than the listener's own. Same log law here,
++/// anchored so REF_RMS lands on the threshold rather than on the viewer's 0.18
++/// intercept, which belongs to a different input scale.
+ pub fn level_to_wire(frame: &[f32]) -> u8 {
+     if frame.is_empty() {
+         return 0;
+     }
+     let sum: f32 = frame.iter().map(|s| s * s).sum();
+     let rms = (sum / frame.len() as f32).sqrt();
+-    // RMS of full-scale speech sits well below 1.0; scale so normal speech lands
+-    // above the 0.30 speaking threshold without clipping the top of the range.
+-    let scaled = (rms * 4.0).min(1.0);
+-    (scaled * crate::proto::LEVEL_SCALE_TO_WIRE).min(127.0) as u8
++    if rms <= 0.0 {
++        return 0;
++    }
++    let level = crate::proto::SPEAKING_AUDIO_LEVEL + 0.1 * (rms / REF_RMS).log10();
++    let clamped = level.clamp(0.0, 1.0);
++    (clamped * crate::proto::LEVEL_SCALE_TO_WIRE).min(127.0) as u8
+ }
+ 
+ /// One speaker's contribution as seen by one listener.
+@@ -259,4 +282,46 @@
+             "loud frame level {loud} should read as speaking"
+         );
+     }
++
++    #[test]
++    fn reference_rms_lands_exactly_on_the_speaking_threshold() {
++        let wire = level_to_wire(&[REF_RMS; FRAME_SAMPLES]);
++        let level = wire as f32 / crate::proto::LEVEL_SCALE_TO_WIRE;
++        assert!(
++            (level - crate::proto::SPEAKING_AUDIO_LEVEL).abs() < 0.01,
++            "REF_RMS should sit on the threshold, got {level}"
++        );
++    }
++
++    #[test]
++    fn level_is_logarithmic_not_linear() {
++        // The viewer's own curve is level = 0.18 + 0.1*log10(energy): each factor of
++        // ten in amplitude is a FIXED +0.1 step, not a proportional one. Pin that
++        // shape - a linear map would give steps growing with amplitude.
++        let l1 = level_to_wire(&[REF_RMS; FRAME_SAMPLES]) as f32;
++        let l10 = level_to_wire(&[REF_RMS * 10.0; FRAME_SAMPLES]) as f32;
++        let l100 = level_to_wire(&[REF_RMS * 100.0; FRAME_SAMPLES]) as f32;
++
++        let step_low = l10 - l1;
++        let step_high = l100 - l10;
++        assert!(
++            (step_low - step_high).abs() < 2.0,
++            "each decade must be the same step: {step_low} vs {step_high}"
++        );
++        // And that step is 0.1 on the viewer's 0..1 scale, i.e. ~12.8 wire units.
++        assert!(
++            (step_low - 0.1 * crate::proto::LEVEL_SCALE_TO_WIRE).abs() < 2.0,
++            "a decade should be ~12.8 wire units, got {step_low}"
++        );
++    }
++
++    #[test]
++    fn quiet_room_tone_does_not_read_as_speaking() {
++        // A decade below the reference is 0.30 - 0.1 = 0.20, under the threshold.
++        let quiet = level_to_wire(&[REF_RMS / 10.0; FRAME_SAMPLES]);
++        assert!(
++            (quiet as f32 / crate::proto::LEVEL_SCALE_TO_WIRE) < crate::proto::SPEAKING_AUDIO_LEVEL,
++            "room tone should not light the indicator, got {quiet}"
++        );
++    }
+ }
+--- a/src/room.rs
++++ b/src/room.rs
+@@ -269,6 +269,22 @@
+     pub session: Arc<Session>,
+     pub stereo: Vec<f32>,
+     pub roster: Option<String>,
++    /// True when no speaker contributed to this listener's mix this tick: nobody
++    /// within MAX_DISTANCE, everyone muted or gained to zero, or the listener is
++    /// alone in the room. The buffer is then all zeroes and the summing loop is
++    /// skipped.
++    ///
++    /// The frame is still SENT: a stream that stops looks like a dead source to
++    /// the receiver. The encoder's DTX (see session.rs) is what makes those ticks
++    /// cheap, turning them into a few-byte comfort-noise frame.
++    ///
++    /// Nothing in the binary reads this yet — the saving comes from skipping the
++    /// summing loop and from DTX, neither of which needs the caller's cooperation.
++    /// It is kept as part of the tick's result because it is the natural place to
++    /// hang a "how many listeners heard nothing" metric, and because a caller that
++    /// wanted to treat silent ticks differently should not have to recompute it.
++    #[allow(dead_code)]
++    pub silent: bool,
+ }
+ 
+ /// Compute one 20 ms tick for a whole room.
+@@ -331,13 +347,17 @@
+             contributions.push(mixer::Contribution { frame, gain, pan });
+         }
+ 
++        let silent = contributions.is_empty();
+         let mut stereo = vec![0.0f32; FRAME_SAMPLES * 2];
+-        mixer::mix_stereo(&contributions, &mut stereo);
++        if !silent {
++            mixer::mix_stereo(&contributions, &mut stereo);
++        }
+ 
+         out.push(ListenerOutput {
+             session: listener.clone(),
+             stereo,
+             roster: build_roster(listener, &frames),
++            silent,
+         });
+     }
+ 
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -355,9 +355,9 @@
+     let out_ssrc: u32 = rand_u32();
+     let out_track = Arc::new(
+         TrackLocalStaticSample::new(MediaStreamTrack::new(
+-            format!("wolfvoice-{}", session.id),
+-            format!("wolfvoice-mix-{}", session.id),
+-            "wolfvoice-mix".to_owned(),
++            format!("synthvoice-{}", session.id),
++            format!("synthvoice-mix-{}", session.id),
++            "synthvoice-mix".to_owned(),
+             RtpCodecKind::Audio,
+             vec![RTCRtpEncodingParameters {
+                 rtp_coding_parameters: RTCRtpCodingParameters {
+@@ -453,7 +453,7 @@
+ 
+     let out_pt = negotiated_opus_pt(&local.sdp).unwrap_or(OPUS_PT_PREFERRED);
+ 
+-    let encoder = opus::Encoder::new(
++    let mut encoder = opus::Encoder::new(
+         SAMPLE_RATE,
+         opus::Channels::Stereo,
+         // Voip rather than Audio: this is speech, and Voip biases the encoder
+@@ -462,6 +462,35 @@
+     )
+     .map_err(|e| format!("opus encoder: {e}"))?;
+ 
++    // Discontinuous transmission. A listener with nobody in range - which in a
++    // spread-out region is most of them, since anything past MAX_DISTANCE is
++    // dropped from the mix entirely - otherwise costs a full 960-sample encode
++    // of pure silence every 20 ms, and the per-listener encode is what dominates
++    // this service's CPU. With DTX the encoder emits a few-byte comfort-noise
++    // frame for those ticks instead.
++    //
++    // Note this is why mix_room only marks such a tick `silent` and still hands
++    // back a (zeroed) buffer rather than letting the caller skip send_mix: an RTP
++    // stream that simply stops reads as a dead source to the receiver.
++    encoder
++        .set_dtx(true)
++        .map_err(|e| format!("opus set_dtx: {e}"))?;
++
++    // Inband FEC: the decoder reconstructs a lost packet from redundancy carried
++    // in the next one. Speech over UDP with no TURN fallback is exactly its case.
++    encoder
++        .set_inband_fec(true)
++        .map_err(|e| format!("opus set_inband_fec: {e}"))?;
++
++    // set_inband_fec alone is a no-op: libopus decides how much redundancy to add
++    // from the EXPECTED packet loss, which defaults to 0 - i.e. none, so no FEC is
++    // ever emitted. This is the knob that actually turns it on. 10% is a deliberate
++    // compromise: enough redundancy to survive typical residential loss, low enough
++    // not to spend most of the bitrate on it.
++    encoder
++        .set_packet_loss_perc(10)
++        .map_err(|e| format!("opus set_packet_loss_perc: {e}"))?;
++
+     Ok(Endpoint {
+         session,
+         pc: Box::new(pc),
+--- /dev/null
++++ b/contrib/10-install-synthvoice-cert.sh
+@@ -0,0 +1,28 @@
++#!/bin/sh
++# certbot DEPLOY hook — publish the cert to the voice service.
++#
++# The service runs as the unprivileged `synthvoice` user and therefore cannot read
++# /etc/letsencrypt/{live,archive} (root-only, 0700). Rather than loosen those, copy
++# the two files it needs into /etc/synthvoice/tls/ owned by synthvoice:synthvoice, key
++# mode 0640. Written to a temp name and moved into place so the service never sees
++# a half-written key.
++#
++# RENEWED_LINEAGE is set by certbot to /etc/letsencrypt/live/<name>.
++set -eu
++
++: "${RENEWED_LINEAGE:?deploy hook invoked without RENEWED_LINEAGE}"
++
++DEST=/etc/synthvoice/tls
++install -d -o root -g synthvoice -m 0750 "$DEST"
++
++# ROOT owns these; the service only reads them. That matters here because LXC's
++# container-wide systemd drop-in clears ReadOnlyPaths=, so a compromised service
++# would otherwise be able to rewrite its own TLS material.
++install -o root -g synthvoice -m 0644 "$RENEWED_LINEAGE/fullchain.pem" "$DEST/.fullchain.pem.new"
++install -o root -g synthvoice -m 0640 "$RENEWED_LINEAGE/privkey.pem"   "$DEST/.privkey.pem.new"
++mv -f "$DEST/.fullchain.pem.new" "$DEST/fullchain.pem"
++mv -f "$DEST/.privkey.pem.new"   "$DEST/privkey.pem"
++
++# Harmless until the unit exists; picks up the new cert once it does.
++systemctl reload-or-restart synthvoice.service 2>/dev/null || true
++exit 0
+--- /dev/null
++++ b/contrib/synthvoice.ini
+@@ -0,0 +1,49 @@
++; synthvoice — WebRTC voice for an OpenSimulator region.
++;
++; Install as:  <region>/bin/config/synthvoice.ini
++;
++; bin/config/ is deliberate: OpenSim reads every .ini in that directory AFTER
++; OpenSim.ini and treats them as overrides (OpenSim/Region/Application/
++; ConfigurationLoader.cs, "Override distro settings with contents of inidirectory",
++; default inidirectory = "config"). Two useful consequences:
++;   * a shared/templated OpenSim.ini can be re-copied without clobbering this, and
++;   * with one OpenSim process per region, only that region is affected.
++;
++; If instead you run many regions in ONE simulator process, this enables WebRTC
++; voice for ALL regions in that process — [WebRtcVoice] Enabled is read once per
++; process, not per region.
++;
++; PREREQUISITES — see docs/OPENSIM.md:
++;   1. REQUIRED: the os-webrtc-janus addon must be BUILT INTO your OpenSim — it
++;      supplies WebRtcVoice.dll and the region-side capabilities. What you do NOT
++;      need is a running Janus GATEWAY: the addon's WebRtcVoiceServiceConnector is
++;      a JSON-RPC client that will post to any URL, and that is what points here.
++;   2. Voice must be allowed on the ESTATE and on the PARCEL, or the viewer never
++;      even asks for voice. This is the single most common reason for "it does
++;      nothing": About Land -> Sound -> Allow Voice Chat.
++
++[WebRtcVoice]
++    Enabled = true
++
++    ; Send both spatial and non-spatial voice to synthvoice. This connector is a
++    ; plain JSON-RPC 2.0 client and does not care that the far end is Rust rather
++    ; than another OpenSim, which is what lets it target synthvoice instead of a
++    ; Janus gateway.
++    SpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
++    NonSpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
++
++    ; Your synthvoice server. USE HTTPS with a certificate that .NET will trust
++    ; (a normal Let's Encrypt cert is fine). The SDP carries the server's DTLS
++    ; fingerprint, so an attacker who can rewrite plaintext signalling in flight
++    ; could substitute their own and become the media endpoint.
++    WebRtcVoiceServerURI = https://voice.example.org:9443
++
++    ; Verbose: logs entire SDP bodies. Useful on ONE region while diagnosing,
++    ; wasteful across a fleet.
++    MessageDetails = false
++
++[VivoxVoice]
++    ; Turn Vivox off wherever WebRTC is on. Both modules register the SAME
++    ; capability name and the LAST registration wins, so leaving both enabled is a
++    ; race rather than a choice.
++    enabled = false
+--- /dev/null
++++ b/contrib/synthvoice.service
+@@ -0,0 +1,51 @@
++[Unit]
++Description=synthvoice — shared WebRTC voice service for OpenSimulator
++Documentation=https://github.com/YOUR-ORG/synthvoice
++After=network-online.target
++Wants=network-online.target
++StartLimitIntervalSec=0
++
++[Service]
++Type=simple
++User=synthvoice
++Group=synthvoice
++ExecStart=/usr/local/bin/synthvoice
++
++Environment=RUST_LOG=info
++
++# REQUIRED. The PUBLIC address viewers must send voice media to. There is no
++# default: it is the only address a viewer ever learns, because the Linden Lab
++# voice protocol gives the server no way to trickle ICE candidates. Behind 1:1 NAT
++# put the PUBLIC address here and forward the media port range to this host.
++Environment=SYNTHVOICE_PUBLIC_IP=203.0.113.10
++
++Restart=always
++RestartSec=2
++
++# Hardening. The service needs nothing but its TLS keypair and its sockets.
++NoNewPrivileges=yes
++PrivateTmp=yes
++PrivateDevices=yes
++ProtectSystem=strict
++ProtectHome=yes
++ProtectKernelTunables=yes
++ProtectKernelModules=yes
++ProtectControlGroups=yes
++ProtectClock=yes
++RestrictSUIDSGID=yes
++RestrictRealtime=yes
++RestrictNamespaces=yes
++LockPersonality=yes
++MemoryDenyWriteExecute=yes
++ReadOnlyPaths=/etc/synthvoice
++CapabilityBoundingSet=
++AmbientCapabilities=
++RestrictAddressFamilies=AF_INET AF_INET6
++SystemCallFilter=@system-service
++SystemCallErrorNumber=EPERM
++
++# Bounds a runaway rather than sizing normal use.
++MemoryMax=2G
++
++[Install]
++WantedBy=multi-user.target
+--- /dev/null
++++ b/FORK.md
+@@ -0,0 +1,112 @@
++# synthvoice — what differs from wolfvoice
++
++synthvoice is a fork of [wolfvoice](https://github.com/wolfsoftwaresystemsltd/wolfvoice)
++by Wolf Software Systems Ltd, Apache-2.0. Essentially all of the code, and all of the
++design, is theirs. This file lists everything the fork changes, so the two can be
++compared and so any of it can be offered back upstream.
++
++## Why a rename rather than a patch set
++
++The changes below are small and none of them are project-defining. The rename exists
++only so that a running `synthvoice` cannot be mistaken for an upstream `wolfvoice` when
++diagnosing a live grid — the service name, the unit, the log lines and the health
++endpoint all report which one you are actually talking to.
++
++The upstream attribution is untouched: `NOTICE` carries the original text unaltered
++above the fork header, the copyright holder is unchanged, and the README credits both
++wolfvoice and, through it, Robert Adams' os-webrtc-janus.
++
++## Behavioural changes
++
++### 1. Opus DTX, inband FEC, and no mixing when there is nothing to mix
++
++`src/session.rs`, `src/room.rs`
++
++A listener with nobody within `MAX_DISTANCE` gets an all-zero mix, and in a spread-out
++region that is most listeners most of the time. Upstream still ran a full 960-sample
++Opus encode for each of those every 20 ms, and by its own capacity measurements the
++per-listener encode is what dominates CPU.
++
++- `set_dtx(true)` — silent ticks become a few-byte comfort-noise frame.
++- `set_inband_fec(true)` — the decoder can reconstruct a lost packet from the next.
++- `set_packet_loss_perc(10)` — **required for the FEC to do anything at all.** libopus
++  sizes its redundancy from the *expected* loss, which defaults to 0, so enabling
++  inband FEC on its own is a silent no-op. This is the knob that turns it on.
++- `ListenerOutput.silent` — set when no speaker contributed, and the summing loop is
++  skipped. The buffer is already zeroed, so the output is bit-identical.
++
++The frame is still **sent** on silent ticks. An RTP stream that simply stops reads as a
++dead source to the receiver; DTX is what makes those ticks cheap, not skipping them.
++
++### 2. The speaking-indicator level is logarithmic, matching the viewer
++
++`src/mixer.rs`
++
++Upstream mapped its mixed-frame RMS to the viewer's 0-128 `p` scale linearly, with a
++`rms * 4.0` whose own comment described it as tuned by feel.
++
++The viewer's own curve is not linear. For its local microphone it takes
++`-20 * log10(microphoneEnergy)` (`llwebrtc.cpp`) through
++`LEVEL_START_POINT - LEVEL_SCALE * x` (0.18 - 0.005x), which reduces to
++
++    level = 0.18 + 0.1 * log10(energy)
++
++A linear map and a log map agree at one point and diverge either side, so a remote
++speaker's indicator lit at a different loudness than the listener's own — no choice of
++scale factor fixes that, only the shape.
++
++`level_to_wire` now uses the same log law, anchored on a new `REF_RMS` constant so that
++the reference amplitude lands exactly on `SPEAKING_AUDIO_LEVEL`.
++
++**Known limitation.** `REF_RMS = 0.01` (-40 dBFS) is a judgement call, not something
++derivable from the viewer: its `microphoneEnergy` is a windowed RMS on libwebrtc's
++internal sample scale, which is not the normalised [-1,1] the mixed frames use, and the
++two cannot be equated by reading the source. The *shape* is now right; the anchor point
++should be confirmed against real speech.
++
++Three tests were added pinning the shape: the reference lands on the threshold, each
++decade of amplitude is the same ~12.8-unit step, and room tone a decade below stays
++under the threshold.
++
++## Documentation only
++
++`docs/SERVER.md` gains a **Running more than one instance** section. No code: rooms are
++already independent (`RoomKey`, one task per room, one viewer connection per region), so
++instances partition by pointing regions at different servers. It also documents the one
++thing that does not split — neighbouring regions on different nodes do not share a room,
++so voice does not carry across the seam between nodes.
++
++## Not changed, and deliberately so
++
++- **Attribution.** `NOTICE`, the copyright holder, the README credits, and every URL
++  pointing at wolfsoftwaresystemsltd or Misterblue.
++- **The protocol and the distance model.** Verified against Firestorm's sources while
++  reviewing, and found accurate throughout — `MAX_AUDIO_DIST = 50`, the tether
++  computation, `SPEAKING_AUDIO_LEVEL = 0.30`, `mLevel = p / 128.0`, and the
++  `sp`/`sh`/`lp`/`lh` payload all match what the viewer actually does.
++
++## Placeholders you must fill in
++
++The rename could not invent a repository for the fork. Two places carry
++`YOUR-ORG/synthvoice` and need the real location before the installer works:
++
++- `Cargo.toml` → `repository`
++- `setup.sh` → `REPO=`, which drives the release download URLs
++- `docs/SERVER.md` → the install commands
++
++Until then, build from source rather than using `setup.sh`.
++
++## Status
++
++Builds clean and the suite passes:
++
++```
++cargo build --release   # Finished `release` profile [optimized], no warnings
++cargo test              # 34 passed; 0 failed
++```
++
++rustc 1.98.1, on Linux. The 34 are upstream's 31 plus the three added for the level
++curve. The end-to-end harnesses (`examples/two_clients`, `examples/load_test`) need a
++running instance and have NOT been exercised here — run them on the voice host before
++trusting the DTX change in production, since the saving it targets only shows up with
++listeners who are actually out of range of each other.

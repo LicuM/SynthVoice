@@ -1,6 +1,6 @@
 name: release
 
-# Builds wolfvoice for every supported platform and attaches the binaries to a
+# Builds synthvoice for every supported platform and attaches the binaries to a
 # GitHub Release. Triggered by pushing a tag like v0.1.0, or manually.
 #
 # setup.sh downloads from these release assets, so the asset NAMES are part of the
@@ -24,19 +24,19 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            asset: wolfvoice-x86_64-linux-gnu
+            asset: synthvoice-x86_64-linux-gnu
           # Static builds run on any Linux regardless of glibc version, which is
           # what setup.sh prefers.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            asset: wolfvoice-x86_64-linux-musl
+            asset: synthvoice-x86_64-linux-musl
             musl: true
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            asset: wolfvoice-aarch64-linux-gnu
+            asset: synthvoice-aarch64-linux-gnu
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-            asset: wolfvoice-aarch64-linux-musl
+            asset: synthvoice-aarch64-linux-musl
             musl: true
           # macOS and Windows are NOT built here, deliberately. Both are blocked on
           # the same upstream knot in the opus crate, which vendors libopus and
@@ -90,9 +90,9 @@ jobs:
         run: |
           mkdir -p dist
           if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/wolfvoice.exe" "dist/${{ matrix.asset }}"
+            cp "target/${{ matrix.target }}/release/synthvoice.exe" "dist/${{ matrix.asset }}"
           else
-            cp "target/${{ matrix.target }}/release/wolfvoice" "dist/${{ matrix.asset }}"
+            cp "target/${{ matrix.target }}/release/synthvoice" "dist/${{ matrix.asset }}"
             chmod +x "dist/${{ matrix.asset }}"
           fi
           # A checksum beside each binary, so setup.sh can verify what it fetched.

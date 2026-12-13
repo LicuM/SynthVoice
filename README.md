@@ -1,13 +1,19 @@
-# wolfvoice
+# synthvoice
+
+> **A fork of [wolfvoice](https://github.com/wolfsoftwaresystemsltd/wolfvoice)** by Wolf
+> Software Systems Ltd, Apache-2.0. Renamed to avoid any confusion with the upstream
+> project, which remains the origin of essentially all of this code. What differs is
+> listed in **[FORK.md](FORK.md)**; everything else, including the design and the
+> protocol work, is theirs.
 
 Spatial WebRTC voice for [OpenSimulator](http://opensimulator.org) — one service that
 Firestorm and browser-based viewers both reach through the region's own capabilities,
 so users of different viewers hear each other, positionally.
 
-wolfvoice is a **voice service backend for
+synthvoice is a **voice service backend for
 [os-webrtc-janus](https://github.com/wolfsoftwaresystemsltd/os-webrtc-janus)**. That addon does the
 OpenSimulator half — capabilities, provider advertisement, session bookkeeping — and
-wolfvoice is an alternative to point it at when you want the mixing done differently.
+synthvoice is an alternative to point it at when you want the mixing done differently.
 
 ```
 Firestorm 7.1.10+  /  browser viewer
@@ -16,7 +22,7 @@ Firestorm 7.1.10+  /  browser viewer
 OpenSim region  +  os-webrtc-janus addon   ← REQUIRED
         │          forwards the caps onward as JSON-RPC
         ▼
-   wolfvoice  ── answers the SDP, terminates DTLS/SRTP/SCTP,
+   synthvoice  ── answers the SDP, terminates DTLS/SRTP/SCTP,
         │         mixes a SEPARATE stream per listener
         ▼
    viewers   (UDP media)
@@ -30,8 +36,8 @@ nothing for a viewer to talk to. See [docs/OPENSIM.md](docs/OPENSIM.md) for buil
 
 What you can skip is running a **Janus gateway server** alongside it. The addon ships
 two backends: `WebRtcJanusService` (which drives Janus) and
-`WebRtcVoiceServiceConnector` (a JSON-RPC client that will post to any URL). wolfvoice
-plugs into the second, so you point the addon at wolfvoice instead of at Janus.
+`WebRtcVoiceServiceConnector` (a JSON-RPC client that will post to any URL). synthvoice
+plugs into the second, so you point the addon at synthvoice instead of at Janus.
 
 **For the voice server**
 
@@ -58,7 +64,7 @@ Linden Lab's WebRTC voice puts spatialisation, per-user gain and mute on the
 **server**: the viewer sends its position, gain and mute requests *up* a data channel
 and receives one already-mixed audio stream plus a participant roster *down* it.
 
-wolfvoice therefore computes **a distinct mix for every listener**. If A is east of B,
+synthvoice therefore computes **a distinct mix for every listener**. If A is east of B,
 A hears B on their right while B simultaneously hears A on their left — which one
 shared room mix cannot express, however it is panned.
 
@@ -68,11 +74,11 @@ SDP helper declines an `m=application` line no plugin has claimed). Those are pe
 reasonable choices for what AudioBridge is for, but they mean the parts of LL's
 protocol that ride the data channel — position, per-user gain, mute, the speaker
 roster — have nowhere to travel, and the viewer will not consider voice ready until
-that channel opens. wolfvoice accepts the data channel and does the mixing itself,
+that channel opens. synthvoice accepts the data channel and does the mixing itself,
 which is the whole reason it exists.
 
 If you want a straightforward conference-style voice service, os-webrtc-janus with
-Janus is a simpler deployment and the sensible default. Choose wolfvoice when you want
+Janus is a simpler deployment and the sensible default. Choose synthvoice when you want
 positional audio.
 
 ## Quick start
@@ -80,7 +86,7 @@ positional audio.
 ### 1. Install the voice server
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/wolfsoftwaresystemsltd/wolfvoice/main/setup.sh
+curl -fsSLO https://raw.githubusercontent.com/YOUR-ORG/synthvoice/main/setup.sh
 less setup.sh          # it runs as root; read it first
 sudo bash setup.sh
 ```
@@ -158,24 +164,24 @@ files into the distribution's `bin/`. Mismatched versions will fail to load.
 
 Whichever route: you need `WebRtcVoice.dll`, `WebRtcVoiceServiceModule.dll` and
 `WebRtcVoiceRegionModule.dll` in the runtime `bin/` (the also-built
-`WebRtcJanusService.dll` is simply unused when pointing at wolfvoice). The modules
+`WebRtcJanusService.dll` is simply unused when pointing at synthvoice). The modules
 load at startup — **restart the region** after copying.
 
 ### 3. Configure each region
 
-Create **`<region>/bin/config/wolfvoice.ini`** — a copy of
-[`contrib/wolfvoice.ini`](contrib/wolfvoice.ini) — with your server URL:
+Create **`<region>/bin/config/synthvoice.ini`** — a copy of
+[`contrib/synthvoice.ini`](contrib/synthvoice.ini) — with your server URL:
 
 ```ini
 [WebRtcVoice]
     Enabled = true
 
-    ; Point the addon's JSON-RPC connector at wolfvoice, for both spatial
+    ; Point the addon's JSON-RPC connector at synthvoice, for both spatial
     ; (region/parcel) and non-spatial (group, IM) voice.
     SpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
     NonSpatialVoiceService = WebRtcVoice.dll:WebRtcVoiceServiceConnector
 
-    ; Your wolfvoice server. HTTPS, with a certificate .NET will trust.
+    ; Your synthvoice server. HTTPS, with a certificate .NET will trust.
     WebRtcVoiceServerURI = https://voice.example.org:9443
 
     ; Logs entire SDP bodies. Handy on one region while diagnosing.
@@ -214,7 +220,7 @@ this is why.
 ```bash
 # from a permitted region host
 curl https://voice.example.org:9443/
-# {"rooms":0,"service":"wolfvoice","sessions":0}
+# {"rooms":0,"service":"synthvoice","sessions":0}
 ```
 
 ## Documentation
@@ -290,22 +296,26 @@ test.
   the viewer's address from the connectivity check — but a user whose network blocks
   outbound UDP cannot use voice at all. The client is told, rather than failing
   silently.
-- **Single instance.** If wolfvoice is down, voice is down everywhere it is
+- **Single instance.** If synthvoice is down, voice is down everywhere it is
   configured. `Restart=always` covers a crash, not a host failure.
 - **Group and IM voice** (`channel_type: multiagent`) is implemented and rooms are
   keyed correctly, but has had far less exercise than spatial voice.
 
 ## Credits
 
-Built by **Wolf Software Systems Ltd** for the
-[Wolf Territories Grid](https://wolfterritories.org), and released for the wider
-OpenSimulator community.
+synthvoice is a fork of **[wolfvoice](https://github.com/wolfsoftwaresystemsltd/wolfvoice)**,
+built by **Wolf Software Systems Ltd** for the
+[Wolf Territories Grid](https://wolfterritories.org) and released for the wider
+OpenSimulator community under Apache-2.0. The design — per-listener spatial mixing over
+the `SLData` data channel, the distance model, the whole reading of Linden Lab's wire
+protocol — is theirs. This fork renames the service and carries a small number of
+changes on top; see [FORK.md](FORK.md).
 
-wolfvoice stands on **[os-webrtc-janus](https://github.com/Misterblue/os-webrtc-janus)
-by Robert Adams**, which brought WebRTC voice to OpenSimulator and supplies the
-region-side capability handlers, provider advertisement and session plumbing this
-service depends on. wolfvoice is only a backend for it; the hard integration work with
-OpenSimulator is his.
+wolfvoice, and so synthvoice, stands on
+**[os-webrtc-janus](https://github.com/Misterblue/os-webrtc-janus) by Robert Adams**,
+which brought WebRTC voice to OpenSimulator and supplies the region-side capability
+handlers, provider advertisement and session plumbing this service depends on.
+synthvoice is only a backend for it; the hard integration work with OpenSimulator is his.
 
 The wire protocol is Linden Lab's, as implemented in
 [Firestorm](https://www.firestormviewer.org/).

@@ -1,15 +1,15 @@
 [Unit]
-Description=wolfvoice — shared WebRTC voice service for OpenSimulator
-Documentation=https://github.com/wolfsoftwaresystemsltd/wolfvoice
+Description=synthvoice — shared WebRTC voice service for OpenSimulator
+Documentation=https://github.com/YOUR-ORG/synthvoice
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=wolfvoice
-Group=wolfvoice
-ExecStart=/usr/local/bin/wolfvoice
+User=synthvoice
+Group=synthvoice
+ExecStart=/usr/local/bin/synthvoice
 
 Environment=RUST_LOG=info
 
@@ -17,7 +17,7 @@ Environment=RUST_LOG=info
 # default: it is the only address a viewer ever learns, because the Linden Lab
 # voice protocol gives the server no way to trickle ICE candidates. Behind 1:1 NAT
 # put the PUBLIC address here and forward the media port range to this host.
-Environment=WOLFVOICE_PUBLIC_IP=203.0.113.10
+Environment=SYNTHVOICE_PUBLIC_IP=5.9.96.77
 
 Restart=always
 RestartSec=2
@@ -37,7 +37,7 @@ RestrictRealtime=yes
 RestrictNamespaces=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
-ReadOnlyPaths=/etc/wolfvoice
+ReadOnlyPaths=/etc/synthvoice
 CapabilityBoundingSet=
 AmbientCapabilities=
 RestrictAddressFamilies=AF_INET AF_INET6

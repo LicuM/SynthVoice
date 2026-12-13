@@ -45,15 +45,15 @@ const RPC_BIND: &str = "0.0.0.0:9443";
 /// If the machine has the address directly attached (the common case on a VPS),
 /// use it as-is. Behind 1:1 NAT you must still advertise the PUBLIC address here,
 /// and forward the media port range to this host.
-const PUBLIC_IP_ENV: &str = "WOLFVOICE_PUBLIC_IP";
+const PUBLIC_IP_ENV: &str = "SYNTHVOICE_PUBLIC_IP";
 
 /// Media port range. Must match the UDP range opened in your firewall, and is also
 /// the ceiling on concurrent sessions (one socket per peer connection).
 const MEDIA_PORT_LO: u16 = 40000;
 const MEDIA_PORT_HI: u16 = 40999;
 
-const TLS_CERT: &str = "/etc/wolfvoice/tls/fullchain.pem";
-const TLS_KEY: &str = "/etc/wolfvoice/tls/privkey.pem";
+const TLS_CERT: &str = "/etc/synthvoice/tls/fullchain.pem";
+const TLS_KEY: &str = "/etc/synthvoice/tls/privkey.pem";
 
 /// Mixer cadence. One Opus frame per tick per listener.
 const TICK: Duration = Duration::from_millis(20);
@@ -182,7 +182,15 @@ impl App {
             },
         };
 
-        let id = format!("wv-{}", uuid::Uuid::new_v4());
+        // A BARE uuid, with no prefix. Firestorm stores viewer_session in an LLUUID
+        // (llvoicewebrtc.h:727) and assigns it straight from the LLSD reply
+        // (llvoicewebrtc.cpp:3089), so anything that does not parse as a uuid silently
+        // becomes the null uuid — and the viewer then sends
+        // 00000000-0000-0000-0000-000000000000 back on every VoiceSignalingRequest,
+        // which no session can ever match. Upstream prefixed this "wv-", which is fine
+        // for the browser client (client/voice_llwebrtc.js:238 keeps it as a String)
+        // but breaks Firestorm outright: no ICE trickle arrives, so media never starts.
+        let id = uuid::Uuid::new_v4().to_string();
         let sess = Arc::new(Session::new(
             id.clone(),
             params.user_id.clone(),
@@ -362,7 +370,7 @@ async fn handle(app: Arc<App>, req: Request<Body>) -> Result<Response<Body>, hyp
     // A tiny health endpoint, reachable only from the allow-listed region hosts.
     if req.method() == Method::GET {
         let body = json!({
-            "service": "wolfvoice",
+            "service": "synthvoice",
             "sessions": app.sessions.session_count(),
             "rooms": app.sessions.rooms().len(),
         });
@@ -523,7 +531,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
 
     log::info!(
-        "wolfvoice listening on {addr} (TLS), media {MEDIA_PORT_LO}-{MEDIA_PORT_HI}/udp on {public_ip}"
+        "synthvoice listening on {addr} (TLS), media {MEDIA_PORT_LO}-{MEDIA_PORT_HI}/udp on {public_ip}"
     );
 
     loop {
@@ -540,17 +548,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let tls_stream = match acceptor.accept(stream).await {
                 Ok(s) => s,
                 Err(e) => {
-                    log::debug!("tls handshake from {peer}: {e}");
+                    // warn, not debug: the only peer that should ever reach this
+                    // port is a region we trust, so a failed handshake is a real
+                    // fault someone has to see without first raising RUST_LOG.
+                    log::warn!("tls handshake from {peer}: {e}");
                     return;
                 }
             };
             let svc = service_fn(move |req| handle(app.clone(), req));
+            // No keep-alive. A pooled connection that hyper closes as idle while
+            // the region is writing its next request onto it surfaces there as
+            // "The response ended prematurely" and, in the connector, as a [499]
+            // with no matching error on this side — the close was clean, so
+            // serve_connection returns Ok and logs nothing. One connection per
+            // request removes the race by construction. The cost is negligible:
+            // provisions are a handful per avatar, not a hot path, and the media
+            // never touches this socket.
             if let Err(e) = hyper::server::conn::Http::new()
                 .http1_only(true)
+                .http1_keep_alive(false)
                 .serve_connection(tls_stream, svc)
                 .await
             {
-                log::debug!("connection from {peer}: {e}");
+                log::warn!("connection from {peer}: {e}");
             }
         });
     }

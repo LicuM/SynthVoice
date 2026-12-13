@@ -205,7 +205,7 @@ Positions, gain and mute all travel *to* the server, and the server returns one
 already-mixed stream. That is the whole reason a per-listener mix is required: A and
 B in the same room need different audio, because each is at a different place.
 
-wolfvoice's distance model follows OpenSim's own spatial-voice channel defaults so
+synthvoice's distance model follows OpenSim's own spatial-voice channel defaults so
 that a browser client using WebAudio locally and this server sound the same:
 
 - reference distance **10 m** — no attenuation closer than this
