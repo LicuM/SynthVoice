@@ -219,6 +219,8 @@ impl PeerConnectionEventHandler for Handler {
                 }
             };
             let mut pcm = vec![0f32; MAX_DECODE_SAMPLES];
+            // Per-speaker EQ (high-pass 90 Hz, +3 dB at 3 kHz); stateful, so one per track.
+            let mut eq = crate::mixer::VoiceEq::new();
 
             while let Some(evt) = track.poll().await {
                 let TrackRemoteEvent::OnRtpPacket(packet) = evt else {
@@ -230,6 +232,7 @@ impl PeerConnectionEventHandler for Handler {
                 // fec=false: we want the real frame, not a reconstruction.
                 match decoder.decode_float(&packet.payload, &mut pcm, false) {
                     Ok(n) => {
+                        eq.process(&mut pcm[..n]);
                         // Split into exact 20 ms frames so the mixer's grid stays
                         // aligned even if the sender uses 40 or 60 ms packets.
                         let mut off = 0;
@@ -487,9 +490,25 @@ pub async fn establish(
     // ever emitted. This is the knob that actually turns it on. 10% is a deliberate
     // compromise: enough redundancy to survive typical residential loss, low enough
     // not to spend most of the bitrate on it.
+    // Lowered from 10 to 5 (2026-12-17): the higher the expected loss, the more
+    // libopus leans on the narrow-band SILK mode, which made voices sound muffled.
     encoder
-        .set_packet_loss_perc(10)
+        .set_packet_loss_perc(5)
         .map_err(|e| format!("opus set_packet_loss_perc: {e}"))?;
+
+    // Left alone, libopus picks bitrate and bandwidth itself and, with FEC on, tends
+    // to narrow-band SILK: clear but muffled. 48 kbps stereo full band (20 kHz) keeps
+    // the highs; Signal::Voice keeps it tuned for speech. Complexity stays default
+    // because the per-listener encode is what dominates this service's CPU.
+    encoder
+        .set_bitrate(opus::Bitrate::Bits(48_000))
+        .map_err(|e| format!("opus set_bitrate: {e}"))?;
+    encoder
+        .set_max_bandwidth(opus::Bandwidth::Fullband)
+        .map_err(|e| format!("opus set_max_bandwidth: {e}"))?;
+    encoder
+        .set_signal(opus::Signal::Voice)
+        .map_err(|e| format!("opus set_signal: {e}"))?;
 
     Ok(Endpoint {
         session,

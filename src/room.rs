@@ -66,6 +66,10 @@ pub struct Session {
     pub agent_id: String,
     pub room: RoomKey,
     pub spatial: bool,
+    /// Conference room: full volume regardless of distance (panning is kept).
+    pub uniform: bool,
+    /// State of this listener's mix limiter (see mixer::mix_stereo).
+    pub limiter_gain: Mutex<f32>,
 
     pub state: RwLock<SpatialState>,
     /// Listener-chosen gain per speaker, already converted out of the viewer's
@@ -90,12 +94,14 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(id: String, agent_id: String, room: RoomKey, spatial: bool) -> Self {
+    pub fn new(id: String, agent_id: String, room: RoomKey, spatial: bool, uniform: bool) -> Self {
         Session {
             id,
             agent_id,
             room,
             spatial,
+            uniform,
+            limiter_gain: Mutex::new(1.0),
             state: RwLock::new(SpatialState::identity()),
             gains: RwLock::new(HashMap::new()),
             mutes: RwLock::new(HashMap::new()),
@@ -344,11 +350,13 @@ pub fn mix_room(members: &[Arc<Session>]) -> Vec<ListenerOutput> {
                     let dz = sstate.avatar_pos[2] - lstate.listener_pos[2];
                     (dx * dx + dy * dy + dz * dz).sqrt()
                 };
-                let dg = mixer::distance_gain(d);
+                let dg = if listener.uniform { 1.0 } else { mixer::distance_gain(d) };
                 if dg <= 0.0 {
                     continue; // out of range entirely
                 }
                 gain *= dg;
+                // Front/back cue: stereo cannot tell them apart, so behind is a little quieter.
+                gain *= mixer::rear_gain(sstate.avatar_pos, lstate.listener_pos, lstate.listener_rot);
                 mixer::pan_weights(sstate.avatar_pos, lstate.listener_pos, lstate.listener_rot)
             } else {
                 // Group/IM voice is not positional: centre everyone.
@@ -361,7 +369,8 @@ pub fn mix_room(members: &[Arc<Session>]) -> Vec<ListenerOutput> {
         let silent = contributions.is_empty();
         let mut stereo = vec![0.0f32; FRAME_SAMPLES * 2];
         if !silent {
-            mixer::mix_stereo(&contributions, &mut stereo);
+            let mut lg = listener.limiter_gain.lock();
+            mixer::mix_stereo(&contributions, &mut stereo, &mut lg);
         }
 
         out.push(ListenerOutput {
@@ -437,6 +446,7 @@ mod tests {
             agent.into(),
             RoomKey::Spatial { region: "region".into(), parcel: 0 },
             true,
+            false,
         ));
         {
             let mut st = s.state.write();
@@ -477,7 +487,7 @@ mod tests {
             "a speaker 5 m away must be audible"
         );
 
-        // Beyond MAX_DISTANCE (60 m) they must be gone completely.
+        // Beyond MAX_DISTANCE (50 m) they must be gone completely.
         let far = session("c", "agent-c", [500.0, 0.0, 0.0]);
         loud(&far);
         let out = mix_room(&[a.clone(), far.clone()]);
@@ -489,11 +499,37 @@ mod tests {
     }
 
     #[test]
+    fn uniform_room_ignores_distance() {
+        // Conference room: a listener flagged uniform hears a speaker 200 m away as
+        // loud as one next to them.
+        let a = Arc::new(Session::new(
+            "a".into(),
+            "agent-a".into(),
+            RoomKey::Spatial { region: "region".into(), parcel: 0 },
+            true,
+            true,
+        ));
+        {
+            let mut st = a.state.write();
+            st.known = true;
+        }
+        a.joined.store(true, Ordering::Relaxed);
+        let far = session("b", "agent-b", [200.0, 0.0, 0.0]);
+        loud(&far);
+        let out = mix_room(&[a.clone(), far.clone()]);
+        let for_a = out.iter().find(|o| o.session.id == "a").unwrap();
+        let peak = for_a.stereo.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        // 0.4 straight ahead (east, the identity rotation faces east), constant-power
+        // pan: 0.4 * 0.707 per channel, no rear attenuation.
+        assert!((peak - 0.4 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-3, "peak {peak}");
+    }
+
+    #[test]
     fn each_listener_gets_its_own_mix() {
         // The whole point of per-listener mixing: A hears B on one side while B
         // hears A on the other. A shared room mix cannot express this.
         let a = session("a", "agent-a", [0.0, 0.0, 0.0]);
-        let b = session("b", "agent-b", [5.0, 0.0, 0.0]);
+        let b = session("b", "agent-b", [0.0, 5.0, 0.0]);
         loud(&a);
         loud(&b);
         let out = mix_room(&[a.clone(), b.clone()]);
@@ -501,15 +537,15 @@ mod tests {
         let for_a = out.iter().find(|o| o.session.id == "a").unwrap();
         let for_b = out.iter().find(|o| o.session.id == "b").unwrap();
 
-        // B is east of A, so A hears B louder on the right.
+        // Both face east (identity rotation). B is north of A, so on A's left.
         let a_left: f32 = for_a.stereo.iter().step_by(2).map(|s| s.abs()).sum();
         let a_right: f32 = for_a.stereo.iter().skip(1).step_by(2).map(|s| s.abs()).sum();
-        assert!(a_right > a_left, "A should hear B to the right");
+        assert!(a_left > a_right, "A should hear B to the left");
 
-        // A is west of B, so B hears A louder on the left.
+        // A is south of B, so on B's right.
         let b_left: f32 = for_b.stereo.iter().step_by(2).map(|s| s.abs()).sum();
         let b_right: f32 = for_b.stereo.iter().skip(1).step_by(2).map(|s| s.abs()).sum();
-        assert!(b_left > b_right, "B should hear A to the left");
+        assert!(b_right > b_left, "B should hear A to the right");
     }
 
     #[test]
@@ -546,6 +582,7 @@ mod tests {
             "agent-g".into(),
             RoomKey::Spatial { region: "region".into(), parcel: 0 },
             true,
+            false,
         ));
         ghost.push_frame(vec![0.9f32; FRAME_SAMPLES]);
         let out = mix_room(&[a.clone(), ghost.clone()]);

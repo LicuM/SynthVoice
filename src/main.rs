@@ -196,6 +196,7 @@ impl App {
             params.user_id.clone(),
             room,
             spatial,
+            spatial && req.uniform,
         ));
 
         let port = self.ports.take();

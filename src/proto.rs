@@ -114,6 +114,9 @@ pub struct ProvisionRequest {
     pub channel_type: Option<ChannelType>,
     pub parcel_local_id: i32,
     pub channel: Option<String>,
+    /// Set by the REGION module (which strips any viewer-supplied value) for regions
+    /// or private-channel parcels configured as conference rooms: no distance attenuation.
+    pub uniform: bool,
 }
 
 /// Firestorm sends `voice_server_type` on every voice call and the region module
@@ -169,6 +172,8 @@ impl ProvisionRequest {
             .map(str::to_owned)
             .filter(|s| !s.is_empty());
 
+        let uniform = v.get("uniform_voice").and_then(Value::as_bool).unwrap_or(false);
+
         Ok(ProvisionRequest {
             logout,
             viewer_session,
@@ -176,6 +181,7 @@ impl ProvisionRequest {
             channel_type,
             parcel_local_id,
             channel,
+            uniform,
         })
     }
 }
